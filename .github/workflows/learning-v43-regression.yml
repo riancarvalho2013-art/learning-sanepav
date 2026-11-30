@@ -1,0 +1,312 @@
+name: Learning Academy - V43 Regression
+
+on:
+  push:
+    branches:
+      - v43-seguranca
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: learning-v43-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Regression - ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - baseline-v42
+          - candidate-v43
+
+    env:
+      NODE_ENV: test
+      LEARNING_MEDIA_MODE: sqlite
+      LEARNING_BACKUP_DIRECTORY: ''
+      LEARNING_NOTIFICATIONS_ENABLED: 'false'
+      BREVO_API_KEY: ''
+      RESEND_API_KEY: ''
+      EMAIL_FROM: ''
+      APP_ORIGIN: ''
+      PYTHONUNBUFFERED: '1'
+
+    steps:
+      - name: Checkout comparison version
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.version == 'baseline-v42' && '5fca64e76f9805f4880ab17d26a88da787dfec9a' || github.sha }}
+          persist-credentials: false
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Configure Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Initialize regression evidence
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/v43-regression/logs"
+
+          git rev-parse HEAD \
+            > "$RUNNER_TEMP/v43-regression/commit.txt"
+
+          printf 'Version: %s\n' \
+            "${{ matrix.version }}"
+
+      - name: Install locked dependencies
+        id: dependencies
+        run: |
+          npm ci \
+            --ignore-scripts \
+            --omit=dev \
+            --no-audit \
+            --no-fund
+
+      - name: Validate JavaScript syntax
+        run: |
+          set -euo pipefail
+
+          git ls-files -z '*.js' '*.mjs' |
+            xargs -0 -r -n 1 node --check
+
+      - name: Build application
+        run: |
+          set -o pipefail
+
+          node build.mjs 2>&1 |
+            tee "$RUNNER_TEMP/v43-regression/logs/build.log"
+
+      - name: Discover registered regression suites
+        run: |
+          set -euo pipefail
+
+          node --input-type=module <<'JS' > "$RUNNER_TEMP/v43-regression/suites.txt"
+          import fs from 'node:fs';
+
+          const pkg=JSON.parse(
+            fs.readFileSync('package.json','utf8')
+          );
+
+          const commands=pkg.scripts.test.split(/\s*&&\s*/);
+
+          const suites=[];
+
+          for(const command of commands){
+
+            if(command==='node build.mjs'){
+              continue;
+            }
+
+            const match=command.match(
+              /^node ((?:verify|test)-[\w.-]+\.mjs)$/
+            );
+
+            if(!match){
+              throw new Error(
+                'Unexpected test command: '+command
+              );
+            }
+
+            suites.push(match[1]);
+          }
+
+          if(suites.length!==49){
+            throw new Error(
+              'Unexpected main suite count: '+suites.length
+            );
+          }
+
+          const additional=[
+            'verify-enterprise-v27.mjs',
+            'verify-security-v28.mjs',
+            'verify-refinamento-v39.mjs',
+            'verify-estabilidade-v39-1.mjs',
+            'verify-people-analytics-v40.mjs',
+            'verify-security-v41.mjs'
+          ];
+
+          const unique=[
+            ...new Set([...suites,...additional])
+          ];
+
+          for(const file of unique){
+
+            if(!fs.existsSync(file)){
+              throw new Error(
+                'Missing test suite: '+file
+              );
+            }
+
+            console.log(file);
+          }
+          JS
+
+          cat "$RUNNER_TEMP/v43-regression/suites.txt"
+
+          printf '\nTotal suites: '
+
+          wc -l < "$RUNNER_TEMP/v43-regression/suites.txt"
+
+      - name: Run isolated regression suites
+        run: |
+          set -uo pipefail
+
+          EVIDENCE="$RUNNER_TEMP/v43-regression"
+          ROOT="$GITHUB_WORKSPACE"
+          REVISION="$(git rev-parse HEAD)"
+
+          PASSED=0
+          FAILED=0
+          TOTAL=0
+
+          printf 'suite\tstatus\texit_code\n' \
+            > "$EVIDENCE/results.tsv"
+
+          while IFS= read -r suite; do
+
+            [ -n "$suite" ] || continue
+
+            TOTAL=$((TOTAL+1))
+
+            printf '\n====================================\n'
+            printf 'TEST %s: %s\n' "$TOTAL" "$suite"
+            printf '====================================\n'
+
+            sandbox="$(mktemp -d "$RUNNER_TEMP/v43-suite.XXXXXX")"
+
+            logfile="$EVIDENCE/logs/${suite%.mjs}.log"
+
+            status=0
+
+            if git worktree add --detach "$sandbox" "$REVISION" > "$logfile" 2>&1; then
+
+              if ln -s "$ROOT/node_modules" "$sandbox/node_modules"; then
+
+                (
+                  cd "$sandbox" || exit 1
+
+                  timeout \
+                    --kill-after=10s \
+                    60s \
+                    node build.mjs || exit $?
+
+                  timeout \
+                    --kill-after=10s \
+                    120s \
+                    node "$suite"
+
+                ) >> "$logfile" 2>&1
+
+                status=$?
+
+              else
+
+                status=1
+
+              fi
+
+              if ! git worktree remove --force "$sandbox"; then
+
+                status=1
+
+              fi
+
+            else
+
+              status=1
+
+            fi
+
+            if [ "$status" -eq 0 ]; then
+
+              PASSED=$((PASSED+1))
+
+              printf 'PASS: %s\n' "$suite"
+
+              printf '%s\tPASS\t0\n' \
+                "$suite" >> "$EVIDENCE/results.tsv"
+
+            else
+
+              FAILED=$((FAILED+1))
+
+              printf 'FAIL: %s (exit %s)\n' \
+                "$suite" "$status"
+
+              printf '%s\tFAIL\t%s\n' \
+                "$suite" "$status" \
+                >> "$EVIDENCE/results.tsv"
+
+              tail -n 35 "$logfile"
+
+            fi
+
+          done < "$EVIDENCE/suites.txt"
+
+          printf '\nTOTAL SUITES: %s\n' "$TOTAL"
+          printf 'PASSED SUITES: %s\n' "$PASSED"
+          printf 'FAILED SUITES: %s\n' "$FAILED"
+
+          {
+            printf '## Regression - %s\n\n' "${{ matrix.version }}"
+            printf '| Metric | Result |\n'
+            printf '|---|---:|\n'
+            printf '| Total suites | %s |\n' "$TOTAL"
+            printf '| Passed | %s |\n' "$PASSED"
+            printf '| Failed | %s |\n' "$FAILED"
+            printf '\n### Failed suites\n\n'
+
+            awk -F '\t' '$2=="FAIL" {print "- " $1}' \
+              "$EVIDENCE/results.tsv"
+
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$TOTAL" -ne 55 ]; then
+            exit 1
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Install Playwright
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        id: playwright
+        run: |
+          python -m pip install playwright==1.55.0
+
+          python -m playwright install \
+            --with-deps chromium
+
+      - name: Run desktop mobile and recovery E2E
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: |
+          set -o pipefail
+
+          timeout \
+            --kill-after=30s \
+            900s \
+            python verify-browser-v13.py 2>&1 |
+              tee "$RUNNER_TEMP/v43-regression/logs/browser.log"
+
+      - name: Publish regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Learning-Academy-Regression-${{ matrix.version }}
+          path: ${{ runner.temp }}/v43-regression/
+          if-no-files-found: warn
+          retention-days: 30

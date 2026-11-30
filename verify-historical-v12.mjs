@@ -38,5 +38,9 @@ try{
  const exported=await call(hrA,'history.csv?company='+A);eq(exported.status,200);const csv=await exported.text();eq(csv.trimEnd().split('\r\n').length,scopedA.total+1);ok(!csv.includes(moved));ok(csv.includes("'=CMD()"));eq((await call(hrB,'history.csv?company='+A)).status,403)
  const xlsx=await call(hrA,'history.xlsx?company='+A);eq(xlsx.status,200);eq(xlsx.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');const bytes=Buffer.from(await xlsx.arrayBuffer());eq(bytes.readUInt32LE(0),0x04034b50);eq((await call(hrB,'history.xlsx?company='+A)).status,403);if(process.env.QA_XLSX_OUTPUT)await writeFile(process.env.QA_XLSX_OUTPUT,bytes)
  const catalog=await fetchData(admin,'catalog');eq(catalog.historicalDefinitions.length,3)
+ const seriesV40=await fetchData(admin,'history-series?from=2026-10-01&to=2026-10-31&granularity=week&compare=1');eq(seriesV40.total.values['history.completions'],4);eq(seriesV40.total.values['history.unresolved'],1);eq(seriesV40.total.values['history.coverage'],80);ok(seriesV40.previous);ok(!Object.hasOwn(seriesV40,'rows'));
+ const seriesScopedV40=await fetchData(hrA,'history-series?company='+A+'&from=2026-10-01&to=2026-10-31&granularity=month');eq(seriesScopedV40.total.values['history.completions'],3);eq(seriesScopedV40.total.values['history.unresolved'],null);eq(seriesScopedV40.total.values['history.coverage'],null);
+ eq((await call(hrB,'history-series?company='+A+'&from=2026-10-01&to=2026-10-31')).status,403);eq((await call(p,'history-series?from=2026-10-01&to=2026-10-31')).status,403);eq((await call(admin,'history-series?from=2026-10-31&to=2026-10-01')).status,400);
+ console.log('PASS V40: configuração privada e série histórica serão verificadas pelos testes de relatórios.');
  console.log('PASS histórico V12: '+checks+' verificações (SQLite real, handler de relatórios, transferências, vigência, data local, CSV e ACL; BUCKET/domínio simulados).')
 }finally{db.close()}

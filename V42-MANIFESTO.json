@@ -1,0 +1,241 @@
+{
+  "base": "4da9dec7433bdac45cf930bb291b86c6577844a5",
+  "checkout": "320007b83a68ac643006eac81fc6159364f20777",
+  "node": "v24.22.3",
+  "materializedFiles": 35,
+  "changedFiles": 38,
+  "deterministicMaterialization": true,
+  "syntaxChecked": 156,
+  "changes": [
+    {
+      "path": "Dockerfile",
+      "action": "replace",
+      "before": "2203d58d5f5b068d26d5fdbcd0ffebebd376d282e60e2a90adc11e8b2dbeabbb",
+      "after": "1c2765106cd1b9c660282369440f7af2fbc76b6d8535366d2fe7a8fac0cd4629"
+    },
+    {
+      "path": "asset-manifest.json",
+      "action": "replace",
+      "before": "38289736352c5b0878bc75e178c1f9e521af48e34d861048012753c8abfc7662",
+      "after": "c489ff0edea94387e9ab8096823c22291b63104654af665427a7d203711b8765"
+    },
+    {
+      "path": "domain.mjs",
+      "action": "replace",
+      "before": "ed9fe83b405f8d4144cf72e9fbf52615581bcfe78db9e8ec5995a9710d4a2053",
+      "after": "addf27656b746f11df132614e149244c6d8664e9436a288bd02b79da3fcd3e5d"
+    },
+    {
+      "path": "email-notificacoes-v33.mjs",
+      "action": "replace",
+      "before": "628151ee60f01dff64fe6e539c88e0cc7f577182bc4aa41e017a9c727cee0974",
+      "after": "e514280efec47d1d01886d831db4fbac818b3feccb86aea483ac34d657ac906b"
+    },
+    {
+      "path": "historical-analytics-v12.mjs",
+      "action": "replace",
+      "before": "58bf8a751292c6a861ec7abeb4e1e63a86e248d2af6d48ec620483d3a9dec31a",
+      "after": "94b744ab475c8d08baa8a377abf87efbee410abea49409eba1d6a553f047f2ca"
+    },
+    {
+      "path": "learning-evolution.mjs",
+      "action": "replace",
+      "before": "ef7e4213d98720e9abf0af3a29666eaa95527bc3eb122eaf6eee69dca46141bd",
+      "after": "f82e5bb5c8bf4f09c1e57e51bcb09115965d15d40b06a56e0551e9eebbaa42f2"
+    },
+    {
+      "path": "lxp-v2.mjs",
+      "action": "replace",
+      "before": "e7610e42d68ea5fc27cb359badb10ee7ca8d9ec0acc6bde701334e688318c082",
+      "after": "ed2dde5cc44b87e0055f5544edb842743d2c7e80542cd007e8255a2626a7efda"
+    },
+    {
+      "path": "notificacoes-v31.mjs",
+      "action": "replace",
+      "before": "246b2f28183dd31dbf40d7aace6678d0bff4175a5b0a3f9d0678b86d837a6832",
+      "after": "9d60ece549f2f3a7542afcfcc6947bbe2f817daccae5def52763d4c0f00bed26"
+    },
+    {
+      "path": "okr-v13.mjs",
+      "action": "replace",
+      "before": "86a667eeeac63c244f2e5b5b6726d121ba7db630329f00ce574de39ba0aedef2",
+      "after": "9ed5a26fb9f560b3e71ad142cb57ee79682553ce89cd6551fbd87bc3c4d0a318"
+    },
+    {
+      "path": "package-lock.json",
+      "action": "add",
+      "before": null,
+      "after": "db343222787f9fcabcaafdaa3402b5dcf69130d00446e948f2a71d8c81187de4"
+    },
+    {
+      "path": "package.json",
+      "action": "replace",
+      "before": "4e939e399c526c3c8cf4dd6cf1af9236e7ac646c577f26015418b676796a7b97",
+      "after": "3a83efb3360252be46e73c532008a037ec9e0d18a4644855859f088116fa47d6"
+    },
+    {
+      "path": "platform.mjs",
+      "action": "replace",
+      "before": "290169a30384486986488fc77dfe70bfe26879c06be2965b11813faca444f77d",
+      "after": "e6e84578337fbc3782ae658e0a0ebbf3e89255f03fecc8e02f8705ca64f4a4c9"
+    },
+    {
+      "path": "recovery-v13.mjs",
+      "action": "replace",
+      "before": "83da4e8dc28cc2d6991e15adf8194b688c0688165ade8d711bee8903fbdeba31",
+      "after": "fbbd813a5d13f9981bd69b7afa934854b110a26627ed6165181e9acbb6cdd668"
+    },
+    {
+      "path": "recovery.mjs",
+      "action": "replace",
+      "before": "f0a202a9e6ea376cf33ff9e92bd3e549bf6f993526fa237e6e0eef3110b25b9b",
+      "after": "0569bb22380de607e94c2d7603574e8e739a5337d50e710a06eed43a2383d7a0"
+    },
+    {
+      "path": "reports-v3.mjs",
+      "action": "replace",
+      "before": "05f979bb40fbd3bc1d71e16827641771635f6ec1c2e8a117afb82967c8167da0",
+      "after": "3e4df674051bd007dbc661288947d3a0fb53d359b24ecbf9d57eb08becfa14c2"
+    },
+    {
+      "path": "serve.mjs",
+      "action": "replace",
+      "before": "75d1ad34481f68e41312d7fd1805d2340a909237560f8c76081c65d403121ae2",
+      "after": "f070c15957e462c45c12a527f1cc3f3f0069d595d8828dcecfe5269f981b88db"
+    },
+    {
+      "path": "storage.mjs",
+      "action": "replace",
+      "before": "797b55577bdc06119586429b50482e40993534042e7a20c5d71f2cc282aad3e7",
+      "after": "62c94c7f8024ab977cbfec81d8a5400ef3289cdfe74e65ddb95a46b7d3b5a45f"
+    },
+    {
+      "path": "verify-completion-v11.mjs",
+      "action": "replace",
+      "before": "1b7f9ad202cbb416834f29043499d711b0127a1811b8375c1cb6e7c989b41567",
+      "after": "e9aefe569668790a1ab6af4d9b77713a6cc156fe27a66a189c499b934b060e7f"
+    },
+    {
+      "path": "verify-email-notificacoes-v33.mjs",
+      "action": "replace",
+      "before": "d9203da53e6b1b8cebc63a3d0adc8dbebd172846af3fb3ac4f136449cee1d071",
+      "after": "a78cb18d35e7c8cd49d14dc195dec49432de2e89f386e765edbeb80433e42d82"
+    },
+    {
+      "path": "verify-evolution.mjs",
+      "action": "replace",
+      "before": "f5dbcf768f8acf5c63e149a5cb5e66fd497af58d02152dc3303fca5ef7b4a4c7",
+      "after": "0692d7cbfae9f29332870fdade192df0b05c647389d1dbb08303680ef11a7a96"
+    },
+    {
+      "path": "verify-historical-v12.mjs",
+      "action": "replace",
+      "before": "f3d23f030d8cbb27995fe4654e5463226aebe209fb8d0cacdebfa599c096e918",
+      "after": "89a147d0afd5f8e39b9c2fbad7bd375235f75d8af4aa8a2b97b60c3ac201810a"
+    },
+    {
+      "path": "verify-lxp-v2.mjs",
+      "action": "replace",
+      "before": "5b146d8750aeeea4f11901b2c5c56853e518b81ac2e6ad991cc769ea7b81313d",
+      "after": "477b2b8766227139a9f01a3be6dc892d80388156dc26871deffa81ff56af13a0"
+    },
+    {
+      "path": "verify-notificacoes-v34.mjs",
+      "action": "replace",
+      "before": "3828abf2518ed8e492b5b03a086efe0d0b420ef545e4b8c3ac68010084b8320b",
+      "after": "28424fa862ea12523ef6a8f325f8761c3c08db34764a7314c583ff81fabfaf36"
+    },
+    {
+      "path": "verify-privacy.mjs",
+      "action": "replace",
+      "before": "78af58c74e63582524c271dfbfd05d178cc0eb044c265ad4511fc64231071b35",
+      "after": "eeae99fba676f71507bce56ca224f3af1cec1cdb6507f3e080bc322cedd3f6d8"
+    },
+    {
+      "path": "verify-reports-v3.mjs",
+      "action": "replace",
+      "before": "7e6e59917d494cb6c523b5cf96b126d05c7688489daa41f7606dc9e1771a98a2",
+      "after": "dbe31b93a245c6306035e126533d235ccb3e254c455dadfcf473d8c45828435d"
+    },
+    {
+      "path": "verify-security-v28.mjs",
+      "action": "replace",
+      "before": "f0651e56e16c2536a91b48deac388ce43a7bd14d4b9348a598c3d3e41835727f",
+      "after": "ea13cce0d074e04e358db99cba12b8ce3cc835bbe99a53ec58fea2b71a5fa15f"
+    },
+    {
+      "path": "verify-social-v24.mjs",
+      "action": "replace",
+      "before": "7c6979a9169f5c57ced9b680c5e41be468f88f0152f6509a7a2e3d21f3944735",
+      "after": "3f3ae2c66901090c9274b3c7ee890ac1081bd86ffaf1794a2c780c85e1469e12"
+    },
+    {
+      "path": "verify-user-company.mjs",
+      "action": "replace",
+      "before": "024cc8d77dd42b2ee59f54b201546d7c2cef4a6f16798007518b0dcf3aef7e0d",
+      "after": "742732e9680f297ce951162eaa57ae71290862a264247929a93bc2802416f3c7"
+    },
+    {
+      "path": "web-app.js",
+      "action": "replace",
+      "before": "cbf3d9c4c33d74db64efd9e613e773df54d7daaab272c1ca60272a63fe99648a",
+      "after": "cfcaf77fc10e7393cdca95243c1e8f74478cc3bdcd411d3bc92bc52f23df0d5d"
+    },
+    {
+      "path": "web-design-v23.js",
+      "action": "replace",
+      "before": "63c6413848e35ed8efc2160f7c193bfde86eaa84a2054be9fc14f0c74f95f03a",
+      "after": "09ae19ced1aa823ab83991621530e0121ff7000f5591041b1eb4d03c2da59135"
+    },
+    {
+      "path": "web-evolution.js",
+      "action": "replace",
+      "before": "58ee7f5d984040725f6f41f504d777bc77066284d401c8b929bf3cbd22fa3668",
+      "after": "90dbb87ef8ab5815575085308c4495a6a88d09bcda3ffc7a6a8ae99163d7de46"
+    },
+    {
+      "path": "web-foundation.js",
+      "action": "replace",
+      "before": "9888f9b04f5c00fe5663a17e2938d0778188e02453684261f7d901b0a3cf4b76",
+      "after": "2a1bc3e17cbbe07761aaf52aa4516c5766bc875ac1bd21006521a72403e71a1b"
+    },
+    {
+      "path": "web-index.html",
+      "action": "replace",
+      "before": "d148e85fc7953d87c014d7dbe98b3cfc8af54224b01688e5d5d9c665ecc6f4c4",
+      "after": "7345d1c0f19f3a6c945214ce37300333336f8d9e15632db227f9619760b978cb"
+    },
+    {
+      "path": "web-lxp-v2.js",
+      "action": "replace",
+      "before": "8a7c98586000a573329e624a136b6ccb096c28e5a67ea39ee6deaa5679eb1977",
+      "after": "801c2a391ccae82520eb5f7c382483801d315c60dff28409593adc53435a98a4"
+    },
+    {
+      "path": "web-reports-v3.css",
+      "action": "replace",
+      "before": "ce8ff89bd2fc199605632e851bd298d144310c4f276d24bfd76a3f6fd7c7a75c",
+      "after": "e1ef6b2628f345fc404b62588042a2460f54bfe42bfe879b6c0f6400625f4aed"
+    },
+    {
+      "path": "web-reports-v3.js",
+      "action": "replace",
+      "before": "c84d667a05639be004b446b9664e4da02f93c290d3702c2cc2fcc6bc3d26ad57",
+      "after": "16378d58fcb752aa511a6d61f65322c506ceeb5a4547fe4bb06baa452bcff3fc"
+    },
+    {
+      "path": "web-scorm-v3.js",
+      "action": "replace",
+      "before": "bc5502726f594b2b7bdafced4a88a464a10bb4484a36f56a060757f53e02f52a",
+      "after": "c3f443c3f13430298072cb981b6bc1724519a7cf010597cdda6629554f7b74ea"
+    },
+    {
+      "path": "web-topbar-v40-1.css",
+      "action": "replace",
+      "before": "dd1c80cbc3e527d228370b2bf9b3958f862b7a241580bbdcabdae0850b91319f",
+      "after": "863981df7e7beed4aab0029fef05935729ec8d5957ef9b84e6e45879b75793af"
+    }
+  ],
+  "status": "CANDIDATE_NOT_HOMOLOGATED",
+  "note": "Equivalência de fontes materializadas, não equivalência funcional. Testes Docker e E2E são gates separados."
+}

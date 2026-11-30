@@ -1,3 +1,4 @@
+import {normalizeDashboardV40} from './people-analytics-v40.mjs'
 /**
  * Learning Sanepav 3.0 — Relatórios e Dicionário de Indicadores.
  * Release incremental, original, sem dependências externas.
@@ -195,15 +196,16 @@ async function saveView(req,bucket,legacy,user,domain,route){
   const filters=Object.fromEntries(allowedFields.map(k=>[k,typeof body.filters[k]==='string'?body.filters[k]:'']))
   guard(Object.values(filters).every(v=>v.length<=100),'Filtro acima do limite.')
   prepareScope(legacy,domain,user,new URLSearchParams(filters))
+  const dashboard=normalizeDashboardV40(body.dashboard,semanticDefinitions())
   const id=body.id
   return await updateViews(bucket,mutable=>{
    const items=arr(mutable.items),mine=items.filter(v=>v.ownerId===user.id)
    let view
    if(id){view=items.find(v=>v.id===id&&v.ownerId===user.id);guard(view,'Visão inexistente.',404);guard(body.revision===view.revision,'Visão modificada por outra sessão.',409)
-    Object.assign(view,{name,filters,revision:view.revision+1,updatedAt:new Date().toISOString()})
+    Object.assign(view,{name,filters,dashboard,revision:view.revision+1,updatedAt:new Date().toISOString()})
    }else{
     guard(mine.length<30,'Limite de 30 visões salvas por usuário.',409)
-    view={id:randomUUID(),ownerId:user.id,name,filters,revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};items.push(view);mutable.items=items
+    view={id:randomUUID(),ownerId:user.id,name,filters,dashboard,revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};items.push(view);mutable.items=items
    }
    mutable.events=arr(mutable.events);mutable.events.unshift({actor:user.id,action:id?'report.view.update':'report.view.create',id:view.id,at:new Date().toISOString()});mutable.events.length=Math.min(mutable.events.length,1000)
    return {id:view.id,revision:view.revision}
@@ -238,7 +240,7 @@ async function main(req,ctx){
  if(route==='views'||route==='views/delete')return saveView(req,bucket,legacy,user,ctx.DOMAIN,route)
  guard(req.method==='GET','Método não permitido.',405)
  const query=new URL(req.url).searchParams
- if(route==='history'||route==='history.csv'||route==='history.xlsx')return historicalReport(req,ctx,legacy,user,route)
+ if(route==='history'||route==='history.csv'||route==='history.xlsx'||route==='history-series')return historicalReport(req,ctx,legacy,user,route)
  const scope=prepareScope(legacy,ctx.DOMAIN,user,query)
  if(route==='catalog')return send({version:'3.1.0',definitions:semanticDefinitions().filter(v=>!v.code.startsWith('history.')),historicalDefinitions:semanticDefinitions().filter(v=>v.code.startsWith('history.')),notTracked:[
   {code:'learning.actual_hours',reason:'Não há telemetria padronizada de tempo efetivo para todos os formatos.'},

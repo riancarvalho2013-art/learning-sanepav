@@ -40,7 +40,82 @@ async function refresh({social=true}={}){
  if(social&&isIntranet())void loadSocial()
 }
 const nav=(p,icon)=>'<button data-act="nav" data-id="'+esc(p)+'" class="'+(p===page?'sel':'')+'"><span aria-hidden="true" class="ico">'+icon+'</span>'+esc(p)+'</button>'
-function draw(){if(page==='Rede social')page='Intranet';app.innerHTML='<div class="shell"><aside><div class="la21-product"><img src="/academy-mark.svg" alt=""><div>Learning<em>Academy</em></div></div>'+brand()+'<nav><small>Aprendizagem</small>'+nav('Painel','▦')+nav('Catálogo LMS','▤')+nav('Missões','◎')+(manager()?nav('Relatórios','◫'):'')+'<small>Desenvolvimento</small>'+kinds.map((k,i)=>nav(k,icons[i])).join('')+'<small>Intranet</small>'+nav('Intranet','▧')+foundationNavigation()+(talentReviewer()?nav('Matriz 9 Box','▦'):'')+(admin()?'<small>Administração</small>'+nav('Pessoas','♧')+nav('Identidade visual','◈')+nav('Auditoria','☷'):'')+'</nav><div class="profile"><b>'+esc(d.me.name)+'</b><small>'+esc(d.me.role)+'</small>'+btn('Sair','logout','','smallBtn')+'</div></aside><main><header>'+btn('Menu','menu','','menuBtn')+'<span class="breadcrumb">'+esc(d.theme.title)+' &nbsp;/&nbsp; '+esc(page)+'</span>'+globalSearch()+companyContext()+notificationBell()+profileButton()+'</header><div class="inside" id="inside"></div></main></div>';body()}
+/* V40.2 stable navigation */
+const shellContextsV402=new WeakMap();
+function rememberShellV402(){
+ const shell=app.querySelector('.shell');if(!shell||!d?.me)return;
+ shellContextsV402.set(shell,{data:d,org:organizationData,company:organizationCompany,person:d.me.id,role:d.me.role});
+}
+function reuseShellV402(route,trigger,keyboard){
+ const shell=app.querySelector('.shell'),ctx=shell&&shellContextsV402.get(shell),root=$('inside');
+ if(!ctx||!d?.me||ctx.data!==d||ctx.org!==organizationData||ctx.company!==organizationCompany||ctx.person!==d.me.id||ctx.role!==d.me.role||modal.open||!root||root.parentElement!==shell.querySelector('main'))return false;
+ const nav=shell.querySelector('aside nav'),buttons=nav&&Array.from(nav.querySelectorAll('button[data-act="nav"]'));
+ const selected=buttons?.find(b=>b.dataset.id===route);if(!selected)return false;
+ // Only a previously rendered navigation destination is eligible. Data loading and ACL stay unchanged.
+ const fromNav=nav.contains(trigger),wasOpen=shell.classList.contains('open');
+ for(const b of buttons){const active=b===selected;b.classList.toggle('sel',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
+ shell.classList.remove('open');
+ const header=shell.querySelector('main>header');
+ for(const detail of header?.querySelectorAll('.la23-profile-details[open]')||[])detail.open=false;
+ const input=$('globalSearch'),results=$('globalSearchResults');
+ if(input){input.value='';input.setAttribute('aria-expanded','false');}if(results){results.hidden=true;results.replaceChildren();}
+ if(notificationOpen){notificationOpen=false;renderNotifications();}
+ const brandName=shell.querySelector('aside .dna-brand-copy strong')?.textContent||d.theme?.title||'Learning Academy';
+ const crumb=header?.querySelector('.breadcrumb');if(crumb)crumb.textContent=brandName+' / '+route;document.title=brandName+' · '+route;
+ // New content node prevents late responses holding the former node from painting in the new page.
+ // Never keep the previous page as an interactive overlay or snapshot.
+ const next=document.createElement('div');next.id='inside';next.className='inside la40-route-enter';
+ next.tabIndex=-1;next.innerHTML='<div class="la40-route-loading" role="status">Carregando conteúdo…</div>';
+ delete shell.dataset.la22Route;root.replaceWith(next);
+ body();
+ // Preserve sidebar focus for keyboard navigation, or move it out of a removed/closed region.
+ if(keyboard){if(fromNav&&selected.getClientRects().length&&!wasOpen)selected.focus({preventScroll:true});else next.focus({preventScroll:true});}
+ return true;
+}
+function navigateV402(id,trigger,keyboard=false){
+ page=id==='Rede social'?'Intranet':id;search='';
+ if(!reuseShellV402(page,trigger,keyboard))draw();
+ window.scrollTo({top:0,behavior:'instant'});if(isIntranet())void loadSocial();
+}
+
+/* V40.3 sidebar */
+const sidebarKeyV403='learning-academy.sidebar.compact.v1';
+let sidebarCompactV403=false,sidebarLoadedV403=false,sidebarNavObserverV403=null;
+function sidebarLabelsV403(nav){
+ for(const b of nav.querySelectorAll('button[data-act="nav"][data-id]')){
+  const route=b.dataset.id, label=route==='Missões'?'Trilhas de aprendizagem':route==='Pulse'?'Pulse de sentimentos':route;
+  if(!b.hasAttribute('aria-label'))b.setAttribute('aria-label',label);
+  if(!b.hasAttribute('title'))b.title=label;
+  const icon=b.querySelector('.ico');
+  if(!icon||(!icon.textContent.trim()&&!icon.querySelector('svg,img,use'))){b.dataset.sidebarFallback=Array.from(label.trim()).slice(0,2).join('').toLocaleUpperCase('pt-BR');}
+  else delete b.dataset.sidebarFallback;
+ }
+}
+function applySidebarV403(shell){
+ if(!shell)return;
+ shell.classList.toggle('la403-compact',sidebarCompactV403);
+ const toggle=shell.querySelector('.la403-toggle');
+ if(toggle){const label=sidebarCompactV403?'Expandir menu lateral':'Recolher menu lateral';toggle.setAttribute('aria-expanded',String(!sidebarCompactV403));toggle.setAttribute('aria-label',label);toggle.title=label;}
+}
+function mountSidebarV403(){
+ const shell=app.querySelector('.shell');if(!shell)return;
+ if(!sidebarLoadedV403){sidebarLoadedV403=true;try{sidebarCompactV403=localStorage.getItem(sidebarKeyV403)==='1';}catch{}}
+ applySidebarV403(shell);
+ sidebarNavObserverV403?.disconnect();
+ const nav=shell.querySelector('aside nav');if(!nav)return;
+ sidebarLabelsV403(nav);
+ // Existing module extensions append buttons and icons after shell rendering. No DOM nodes are added by this observer.
+ sidebarNavObserverV403=new MutationObserver(()=>{if(nav.isConnected)sidebarLabelsV403(nav);else sidebarNavObserverV403?.disconnect();});
+ sidebarNavObserverV403.observe(nav,{childList:true,subtree:true});
+}
+function toggleSidebarV403(){
+ const shell=app.querySelector('.shell');if(!shell||!window.matchMedia('(min-width:761px)').matches)return;
+ sidebarCompactV403=!sidebarCompactV403;
+ applySidebarV403(shell);
+ try{localStorage.setItem(sidebarKeyV403,sidebarCompactV403?'1':'0');}catch{}
+}
+
+function draw(){if(page==='Rede social')page='Intranet';app.innerHTML='<div class="shell"><aside id="academySidebar" aria-label="Menu lateral"><div class="la21-product"><img src="/academy-mark.svg" alt=""><div>Learning<em>Academy</em></div></div>'+brand()+'<nav><small>Aprendizagem</small>'+nav('Painel','▦')+nav('Catálogo LMS','▤')+nav('Missões','◎')+(manager()?nav('Relatórios','◫'):'')+'<small>Desenvolvimento</small>'+kinds.map((k,i)=>nav(k,icons[i])).join('')+'<small>Intranet</small>'+nav('Intranet','▧')+foundationNavigation()+(talentReviewer()?nav('Matriz 9 Box','▦'):'')+(admin()?'<small>Administração</small>'+nav('Pessoas','♧')+nav('Identidade visual','◈')+nav('Auditoria','☷'):'')+'</nav><div class="profile"><b>'+esc(d.me.name)+'</b><small>'+esc(d.me.role)+'</small>'+btn('Sair','logout','','smallBtn')+'</div></aside><main><header id="academyTopbar">'+btn('Menu','menu','','menuBtn')+'<button type="button" class="la403-toggle" data-act="sidebarToggle" aria-controls="academySidebar" aria-expanded="true" aria-label="Recolher menu lateral" title="Recolher menu lateral"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 9l-3 3 3 3" class="la403-chevron"/></svg></button><span class="breadcrumb">'+esc(d.theme.title)+' &nbsp;/&nbsp; '+esc(page)+'</span>'+globalSearch()+'<div class="la405-right">'+companyContext()+'<div class="la40-account-actions">'+notificationBell()+profileButton()+'</div></div></header><div class="inside" id="inside"></div></main></div>';rememberShellV402();mountSidebarV403();body()}
 function filters(q=false){return '<div class="filters">'+(manager()?'<select id="filterPerson" aria-label="Filtrar por pessoa">'+opt([['','Toda a hierarquia'],...d.people.map(p=>[p.id,p.name])],person)+'</select>':'')+(q?'<input id="query" aria-label="Pesquisar cursos" placeholder="Pesquisar curso ou trilha" value="'+esc(search)+'">':'')+'</div>'}
 const visible=a=>a.filter(x=>!person||x.person===person)
 const heading=(title,action='')=>'<div class="heading"><h1>'+esc(title)+'</h1>'+(action?'<div class="page-actions">'+action+'</div>':'')+'</div>'
@@ -77,7 +152,7 @@ function nineBoxPage(records){
   '<section class="card talent-matrix"><div class="talent-title"><div><span class="over">Talent Review</span><h2>Desempenho e potencial</h2><p>Cada posição utiliza a avaliação mais recente. Selecione uma pessoa para consultar o perfil integrado, PDI e histórico de desenvolvimento.</p></div><aside>Uso orientativo: a matriz apoia calibração e desenvolvimento; não automatiza decisões de emprego.</aside></div><div class="talent-axis talent-axis-y">Potencial</div><div class="nine">'+cells+'</div><div class="talent-axis talent-axis-x">Desempenho</div></section></div>'
 }
 function details(r){if(r.kind==='OKR')return bar(100*r.actual/r.target)+'<p>'+r.actual+' de '+r.target+'</p>';if(r.kind==='Pulse')return moodBadge(r.rating);if(r.kind==='Desempenho')return '<p>Desempenho '+r.performance+' / 3 · Potencial '+r.potential+' / 3</p>';return ''}
-function form(title,html,submit,action='Salvar'){player=null;$('modalBody').innerHTML='<div class="heading"><h2>'+esc(title)+'</h2>'+btn('Fechar','close','','smallBtn')+'</div><form id="editor">'+html+'<p class="err" role="alert"></p><div class="actions"><button class="primary">'+esc(action)+'</button></div></form>';if(!modal.open)modal.showModal();const f=$('editor');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button.primary');b.disabled=true;try{const outcome=await submit(Object.fromEntries(new FormData(f)),f);modal.close();await refresh();toast(outcome?.message||'Dados salvos.')}catch(err){f.querySelector('.err').textContent=err.message}finally{b.disabled=false}};return f}
+function form(title,html,submit,action='Salvar'){player=null;$('modalBody').innerHTML='<div class="heading"><h2>'+esc(title)+'</h2>'+btn('Fechar','close','','smallBtn')+'</div><form id="editor">'+html+'<p class="err" role="alert"></p><div class="actions"><button class="primary">'+esc(action)+'</button></div></form>';if(!modal.open)modal.showModal();const f=$('editor');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button.primary');b.disabled=true;try{const outcome=await submit(Object.fromEntries(new FormData(f)),f);modal.close();try{await refresh()}catch{toast('Dados salvos. Não foi possível atualizar a tela; recarregue antes de repetir a operação.');return}toast(outcome?.message||'Dados salvos.')}catch(err){f.querySelector('.err').textContent=err.message}finally{b.disabled=false}};return f}
 const peopleOpts=()=>d.people.filter(p=>p.active).map(p=>[p.id,p.name])
 const moods=[['😞','Muito mal'],['😕','Mal'],['😐','Mais ou menos'],['🙂','Bem'],['🤩','Muito bem']]
 function moodPicker(value){
@@ -382,17 +457,21 @@ modal.addEventListener('close',()=>{if(player){player=null;$('modalBody').innerH
 document.addEventListener('click',async ev=>{const el=ev.target.closest('[data-act]');if(!el)return;const {act,id}=el.dataset;try{
  if(act==='recoverAccess')showRecoveryRequest(id==='available')
  if(act==='menu')document.querySelector('.shell').classList.toggle('open')
- if(act==='nav'){page=id==='Rede social'?'Intranet':id;search='';draw();window.scrollTo({top:0,behavior:'instant'});if(isIntranet())void loadSocial()}
+ if(act==='sidebarToggle')toggleSidebarV403()
+ if(act==='nav'){navigateV402(id,el,ev.detail===0)}
  if(act==='close')modal.close()
  if(act==='notifications')toggleNotifications()
  if(act==='readAlerts')await markNotifications({all:true})
  if(act==='openAlert')await openNotification(id)
  if(act==='profilePhoto')profilePhoto()
  if(act==='composeSocial')composeSocial(id)
+ if(act==='socialDeleteV36')await deleteSocialV36(id,el)
+ if(act==='socialCommentDeleteV36')await deleteSocialCommentV36(el.closest('[data-comments]')?.dataset.comments,id,el)
+ if(act==='socialModerationV36'){if(!admin())return;socialModerationV36=!socialModerationV36;resetSocial();draw();await loadSocial();if(d?.me&&isIntranet())draw()}
  if(act==='socialReact')await reactSocial(id,el.dataset.reaction)
  if(act==='socialRefresh')await loadSocial()
  if(act==='socialMore')await loadSocial(true)
- if(act==='logout'){await api('logout',{});page='Painel';person='';d=null;notifications=[];notificationOpen=false;resetSocial();await start()}
+ if(act==='logout'){await api('logout',{});refreshSequence++;page='Painel';person='';d=null;notifications=[];notificationOpen=false;socialModerationV36=false;resetSocial();await start()}
  if(act==='record')record(id)
  if(act==='praise')praiseForm(id)
  if(act==='pulse')form('Criar pesquisa pulse',fld('Pergunta','title')+sel('Público','person',[['','Toda a hierarquia ativa'],...peopleOpts()])+fld('Receber respostas até','date',weeklyPulsePeriod().sunday,'date'),b=>api('pulse',b),'Publicar pesquisa')
@@ -710,10 +789,12 @@ function toggleNotifications() {
 async function refreshNotifications() {
   if(!d?.me||document.hidden||notificationPending)return
   notificationPending=true
+  const viewerV39=d.me.id,sequenceV39=refreshSequence;
   try{
     const response=await fetch('/api/notifications',{cache:'no-store'})
     if(!response.ok)return
     const items=await response.json()
+    if(!d?.me||d.me.id!==viewerV39||refreshSequence!==sequenceV39)return;
     if(JSON.stringify(items)!==JSON.stringify(notifications)){
       const focused=$('notificationArea')?.querySelector('.bell')===document.activeElement
       notifications=items
@@ -750,6 +831,8 @@ const reactionChoices=[['👍','Curtir'],['❤️','Amei'],['🎉','Celebro'],['
 const socialAccept='.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm'
 let feedItems=[],feedCursor=null,feedReady=false,feedBusy=false,feedError='',feedVersion=0
 const openComments=new Set()
+let socialModerationV36=false
+const deletingPostsV36=new Set()
 function resetSocial(){
   feedVersion++
   feedItems=[];feedCursor=null;feedReady=false;feedBusy=false;feedError=''
@@ -858,24 +941,24 @@ async function sendSocialVideoV24(file,extension){
 const socialTime=stamp=>new Date(stamp).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})
 function socialComments(post){
   const rows=post.comments.map(comment=>'<li>'+avatar(comment.owner)+'<div><strong>'+esc(comment.owner.name)+
-    '</strong><small>'+esc(socialTime(comment.at))+'</small><p>'+esc(comment.text)+'</p></div></li>').join('')
+    '</strong><small>'+esc(socialTime(comment.at))+'</small><p>'+esc(comment.text)+'</p>'+(admin()&&post.canDelete?btn('Excluir comentário','socialCommentDeleteV36',comment.id,'smallBtn danger'):'')+'</div></li>').join('')
   return '<details class="social-comments" data-comments="'+esc(post.id)+'"'+(openComments.has(post.id)?' open':'')+
     '><summary>'+post.comments.length+(post.comments.length===1?' comentário':' comentários')+'</summary>'+
     (rows?'<ul>'+rows+'</ul>':'')+
-    '<form class="comment-form" data-post="'+esc(post.id)+'"><label>Escreva um comentário<input name="text" maxlength="800" required></label>'+
-    '<button type="submit" class="primary">Enviar</button><p class="err" role="alert"></p></form></details>'
+    (post.canInteract===false?'':'<form class="comment-form" data-post="'+esc(post.id)+'"><label>Escreva um comentário<input name="text" maxlength="800" required></label>'+
+    '<button type="submit" class="primary">Enviar</button><p class="err" role="alert"></p></form>')+'</details>'
 }
 function socialCard(post){
-  const source='/social/post/'+encodeURIComponent(post.id)
+  const source='/social/post/'+encodeURIComponent(post.id)+(socialModerationV36&&admin()?'?moderation=1':'')
   const attachment=post.media?(post.media.type.startsWith('image/')?
     '<img loading="lazy" class="social-media" src="'+source+'" alt="Foto de '+esc(post.owner.name)+'">':
     '<video controls preload="metadata" playsinline class="social-media" src="'+source+'" aria-label="Vídeo de '+esc(post.owner.name)+'"></video>'):''
   const reactions=reactionChoices.map(([emoji,label])=>'<button type="button" data-act="socialReact" data-id="'+esc(post.id)+
-    '" data-reaction="'+esc(label)+'" aria-pressed="'+(post.reaction===label)+'" title="'+esc(label)+'"><span aria-hidden="true">'+emoji+
+    '" data-reaction="'+esc(label)+'" aria-pressed="'+(post.reaction===label)+'" title="'+esc(label)+'"'+(post.canInteract===false?' disabled':'')+'><span aria-hidden="true">'+emoji+
     '</span> '+esc(label)+(post.reactions[label]?' · '+post.reactions[label]:'')+'</button>').join('')
   return '<article class="card social-card" data-social-card="'+esc(post.id)+'"><div class="social-post-header"><div class="social-author">'+avatar(post.owner)+
     '<div><strong>'+esc(post.owner.name)+'</strong><small>'+esc(socialTime(post.at))+(post.edited?' · Editado':'')+'</small></div></div>'+
-    (post.canEdit?btn('Editar','composeSocial',post.id,'smallBtn'):'')+'</div>'+
+    '<div class="actions">'+(post.canEdit?btn('Editar','composeSocial',post.id,'smallBtn'):'')+(admin()&&post.canDelete?btn('Excluir','socialDeleteV36',post.id,'smallBtn danger'):'')+'</div></div>'+
     (post.text?'<p class="social-text">'+esc(post.text)+'</p>':'')+attachment+
     '<div class="social-reactions" aria-label="Reações">'+reactions+'</div>'+socialComments(post)+'</article>'
 }
@@ -887,11 +970,16 @@ function feedContent(){
   return error+feedItems.map(socialCard).join('')+
     (feedCursor?'<div class="social-more">'+btn(feedBusy?'Carregando…':'Ver mais publicações','socialMore')+'</div>':'')
 }
+function syncIntranetMetricsV39(){
+ const nodes=document.querySelectorAll('.intranet-metrics strong');if(nodes.length!==3||!isIntranet())return;
+ const values=[feedItems.length,feedItems.reduce((n,x)=>n+(x.comments?.length??x.commentCount??0),0),feedItems.reduce((n,x)=>n+Object.values(x.reactions||{}).reduce((sum,v)=>sum+(Array.isArray(v)?v.length:Number(v)||0),0),0)];
+ nodes.forEach((node,i)=>{const value=String(values[i]);if(node.textContent!==value)node.textContent=value});
+}
 function socialPage(){
   const comments=feedItems.reduce((total,item)=>total+(item.comments?.length||item.commentCount||0),0)
   const reactions=feedItems.reduce((total,item)=>total+Object.values(item.reactions||{}).reduce((sum,value)=>sum+(Array.isArray(value)?value.length:Number(value)||0),0),0)
   return '<div class="social-hub"><section class="social-hero"><div><span class="over">Comunicação interna</span><h1>Intranet</h1><p>Informações, conquistas e conexões da organização em um único espaço.</p></div>'+
-    '<div class="social-post-header">'+btn('Atualizar','socialRefresh')+btn('Criar publicação','composeSocial','','primary')+
+    '<div class="social-post-header">'+btn('Atualizar','socialRefresh')+(admin()?btn(socialModerationV36?'Voltar ao meu escopo':'Moderar todas as publicações','socialModerationV36','','smallBtn'):'')+btn('Criar publicação','composeSocial','','primary')+
     '</div></section><div class="intranet-layout"><main><div class="intranet-section-title"><div><h2>Publicações</h2><p>Acompanhe comunicados e histórias compartilhadas no seu escopo.</p></div>'+btn('Nova publicação','composeSocial','','primary')+'</div><div class="social-feed" id="socialFeed">'+feedContent()+'</div></main><aside class="intranet-sidebar"><section class="card"><span class="over">Visão rápida</span><h2>Comunidade</h2><div class="intranet-metrics"><div><strong>'+feedItems.length+'</strong><span>publicações carregadas</span></div><div><strong>'+comments+'</strong><span>comentários visíveis</span></div><div><strong>'+reactions+'</strong><span>reações visíveis</span></div></div></section><section class="card intranet-guidance"><h2>Boas práticas</h2><p>Compartilhe informações úteis, reconheça contribuições e mantenha dados confidenciais nos módulos protegidos.</p></section></aside></div></div>'
 }
 async function loadSocial(more=false){
@@ -900,7 +988,8 @@ async function loadSocial(more=false){
   const view=feedVersion
   feedBusy=true
   try{
-    const result=await api('socialFeed'+(more?'?after='+encodeURIComponent(feedCursor):''))
+    const params=new URLSearchParams();if(more)params.set('after',feedCursor);if(admin()&&socialModerationV36)params.set('moderation','1');
+    const result=await api('socialFeed'+(params.size?'?'+params.toString():''))
     if(view!==feedVersion)return
     feedItems=more?[...new Map([...feedItems,...result.items].map(item=>[item.id,item])).values()]:result.items
     feedCursor=result.next
@@ -912,15 +1001,42 @@ async function loadSocial(more=false){
       feedBusy=false
       const target=$('socialFeed')
       if(target)target.innerHTML=feedContent()
+      syncIntranetMetricsV39()
     }
   }
 }
+async function deleteSocialCommentV36(postId,commentId,control){
+  if(!admin()||!postId||!commentId)return;
+  const key=postId+':'+commentId;
+  if(deletingPostsV36.has(key)||!confirm('Excluir somente este comentário? A publicação e as demais interações serão preservadas.'))return;
+  deletingPostsV36.add(key);control.disabled=true;
+  try{
+    await api('socialCommentDelete',{id:postId,commentId});
+    if(d?.me&&isIntranet()){
+      resetSocial();openComments.add(postId);draw();await loadSocial();if(d?.me&&isIntranet())draw();
+    }
+    void refreshNotifications();toast('Comentário excluído.');
+  }finally{deletingPostsV36.delete(key);if(control.isConnected)control.disabled=false;}
+}
+async function deleteSocialV36(id,control){
+  if(!admin()||deletingPostsV36.has(id))return;
+  if(!confirm('Excluir esta publicação? Os comentários e as reações também serão removidos. Esta ação não pode ser desfeita pela interface.'))return;
+  deletingPostsV36.add(id);control.disabled=true;
+  try{
+    await api('socialDelete',{id});
+    if(d?.me&&isIntranet()){resetSocial();draw();await loadSocial();if(d?.me&&isIntranet())draw()}
+    void refreshNotifications();toast('Publicação excluída.');
+  }finally{deletingPostsV36.delete(id);if(control.isConnected)control.disabled=false;}
+}
 async function socialChange(id,operation,body){
+  const view=feedVersion;
   await api(operation,{...body,id})
   const result=await api('socialFeed?post='+encodeURIComponent(id))
+  if(view!==feedVersion)return;
   const updated=result.items.find(item=>item.id===id)
   if(!updated)return
   feedItems=feedItems.map(item=>item.id===id?updated:item)
+  syncIntranetMetricsV39()
   const card=document.querySelector('[data-social-card="'+CSS.escape(id)+'"]')
   if(card){
     const draft=operation==='socialReaction'?card.querySelector('input[name=text]')?.value:''
@@ -951,7 +1067,7 @@ document.addEventListener('submit',async event=>{
   finally{button.disabled=false}
 })
 
-const directPages=['OKR','PDI','1:1','Feedback','Elogio','Desempenho','Pulse','Catálogo LMS','Missões','Intranet','Rede social']
+const directPages=['OKR','PDI','1:1','Feedback','Elogio','Desempenho','Pulse','Pulse Seguro','Catálogo LMS','Missões','Intranet','Rede social','Certificados','Avaliações educacionais','Eficácia dos treinamentos']
 const directId=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const entrySearch=new URLSearchParams(location.search)
 let directEntry=directPages.includes(entrySearch.get('view'))?{
@@ -968,6 +1084,7 @@ async function openDirect(pageName,itemId){
     openComments.add(itemId)
     if(result.items.length){
       feedItems=[...new Map([...result.items,...feedItems].map(item=>[item.id,item])).values()]
+      syncIntranetMetricsV39()
       const target=$('socialFeed')
       if(target){
         target.innerHTML='<button type="button" data-act="socialRefresh">Voltar ao feed</button>'+socialCard(result.items[0])
@@ -1003,7 +1120,7 @@ function learningCatalog(en){
  const statusFilter=learningAdmin()?'<label class="learning-status-filter">Status do curso<select id="courseStatusFilter">'+
   opt([['','Todos os status'],...Object.entries(learningStatusLabels)],learningStatusFilter)+'</select></label>':''
  return heading('Catálogo LMS',(learningAdmin()?btn('Criar curso','newCourse','','primary'):'')+
-  (manager()?btn('Atribuir curso','assign'):''))+filters(true)+statusFilter+'<div class="tiles">'+
+  (manager()?btn('Atribuir curso','assign'):''))+filters(true)+statusFilter+'<div class="tiles la404-catalog-grid">'+
   (rows.map(c=>{
    const e=d.enroll.find(e=>e.course===c.id&&e.person===d.me.id)
    const published=c.status==='published'

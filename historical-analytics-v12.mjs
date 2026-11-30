@@ -1,3 +1,4 @@
+import {rangesV40,historySeriesV40,previousRangeV40} from './people-analytics-v40.mjs'
 /** Historical completion read model. Never backfill with the current organization. */
 import {historyWorkbook} from './report-xlsx-v12.mjs'
 import {completionClassification} from './completion-v11.mjs'
@@ -88,6 +89,12 @@ export async function historicalReport(req,ctx,state,user,route){
  fail(typeof ctx.DOMAIN.historicalIndex==='function','Histórico organizacional indisponível.',503)
  const params=new URL(req.url).searchParams
  const index=ctx.DOMAIN.historicalIndex(list(state.users).map(x=>x.id))
+ if(route==='history-series'){
+  const from=params.get('from'),to=params.get('to'),granularity=params.get('granularity')||'month';rangesV40(from,to,granularity);fail(to<=day(new Date()),'O histórico não inclui datas futuras.');
+  const result=historicalProjection(state,user,ctx.DOMAIN,params,index),series=historySeriesV40(result,from,to,granularity);
+  let previous=null;if(params.get('compare')==='1'){const range=previousRangeV40(from,to),prior=new URLSearchParams(params);prior.set('from',range.from);prior.set('to',range.to);const previousResult=historicalProjection(state,user,ctx.DOMAIN,prior,index);previous=historySeriesV40(previousResult,range.from,range.to,'year').total}
+  return json({...series,previous,filters:result.filters,granularity});
+ }
  const result=historicalProjection(state,user,ctx.DOMAIN,params,index)
  if(route==='history.csv')return csvStream(result.rows)
  if(route==='history.xlsx')return new Response(historyWorkbook(result),{headers:{'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':'attachment; filename="learning-conclusoes-historicas.xlsx"','cache-control':'private,no-store','x-content-type-options':'nosniff'}})

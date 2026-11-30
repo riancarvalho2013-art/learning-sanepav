@@ -1,16 +1,12 @@
+import {recoveryPayload} from './email-notificacoes-v33.mjs'
 import {randomBytes,randomUUID,createHash} from 'node:crypto'
 import {hashPassword} from './credentials.mjs'
+import {renderInvitationV32} from './email-convite-v32.mjs'
+import {emailConfiguration,sendTransactional} from './email-provider.mjs'
 const digest=value=>createHash('sha256').update(value).digest('hex')
 const reply=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store'}})
 const generic={ok:true,message:'Se o cadastro estiver ativo, você receberá as orientações no e-mail informado.'}
-function configuration(){
- try{
-  const key=process.env.RESEND_API_KEY?.trim(),from=process.env.EMAIL_FROM?.trim()
-  const origin=process.env.APP_ORIGIN||'https://learning-sanepav-production.up.railway.app'
-  if(!key||!from||/[\r\n]/.test(from)||new URL(origin).protocol!=='https:')return null
-  return {key,from,origin:new URL(origin).origin,invitationOrigin:process.env.APP_ORIGIN?new URL(origin).origin:null}
- }catch{return null}
-}
+const configuration=()=>emailConfiguration()
 export const recoveryConfigured=()=>Boolean(configuration())
 const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const headerText=v=>String(v||'').replace(/[\r\n\u0000-\u001f]/g,' ').trim().slice(0,120)
@@ -31,24 +27,20 @@ export function invitationEmail({name,company,platform,token},origin){
  const first=headerText(name).split(/\s+/)[0]||'colaborador(a)',title=['Learning Sanepav','Sanepav Learning',''].includes(headerText(platform))?'Learning Academy':headerText(platform),org=headerText(company)||'sua empresa',link=origin+'/#reset='+token
  const subject='Boas-vindas ao '+title+' — seu primeiro acesso'
  const text=`Olá, ${first}!\n\nSeja bem-vindo(a) ao ${title}, nossa plataforma de aprendizagem e desenvolvimento da ${org}.\n\nSeu cadastro foi preparado. Defina uma senha pessoal pelo link abaixo e, em seguida, entre com seu e-mail corporativo.\n${link}\n\nEste convite individual é válido por 48 horas e só pode ser utilizado uma vez. Não compartilhe o link. Se você não esperava este convite, procure a administração do Learning.\n\nLearning Academy | Aprendizagem e desenvolvimento`
- const html=`<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f1f6fc;font-family:Arial,sans-serif;color:#163a60"><div style="max-width:600px;margin:24px auto;background:#fff;border:1px solid #d5e4f4;border-radius:16px;overflow:hidden"><div style="background:#174d85;color:#fff;padding:28px"><div style="font-size:12px;letter-spacing:1px">LEARNING ACADEMY</div><h1 style="font-size:26px;margin:10px 0 0">${escapeHtml(title)}</h1></div><div style="padding:28px"><h2 style="font-size:22px">Olá, ${escapeHtml(first)}!</h2><p>Seja bem-vindo(a) à plataforma de aprendizagem e desenvolvimento da <strong>${escapeHtml(org)}</strong>.</p><p>Seu cadastro está preparado. Crie sua senha pessoal e acesse com seu e-mail corporativo para começar sua jornada.</p><p style="margin:28px 0"><a style="display:inline-block;background:#216ab4;color:white;padding:15px 24px;border-radius:9px;text-decoration:none;font-weight:bold" href="${escapeHtml(link)}">Realizar meu primeiro acesso</a></p><p style="font-size:13px;color:#45627d">Link individual, válido por 48 horas e de uso único. Não compartilhe. Caso não reconheça este convite, procure a administração.</p><p style="font-size:12px;overflow-wrap:anywhere">Se o botão não abrir, copie este endereço: ${escapeHtml(link)}</p></div><div style="padding:18px 28px;background:#eef5fd;font-size:13px">Learning Academy · Aprendizagem e desenvolvimento</div></div></body></html>`
+ const html=renderInvitationV32({first,org,link,origin})
  return {subject,text,html}
 }
 function markInvitation(db,hash,status){db.exec('BEGIN IMMEDIATE');try{db.prepare("UPDATE first_access_invites_v17 SET status=?,sent_at=CASE WHEN ?='sent' THEN ? ELSE sent_at END WHERE token_hash=? AND status='pending'").run(status,status,Date.now(),hash);if(status!=='sent')db.prepare('UPDATE password_resets SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL').run(Date.now(),hash);db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}
 export function createRecovery(database,delivery){
  const send=delivery||(async(message,config)=>{
-  const payload=message.kind==='invite'?invitationEmail(message,config.origin):{subject:'Recuperação de acesso ao Learning Academy',text:'Você solicitou a recuperação do seu acesso. Defina sua senha pelo link abaixo em até 30 minutos.\n\n'+config.origin+'/#reset='+message.token+'\n\nSe você não solicitou esta ação, ignore esta mensagem.'}
-  const result=await fetch('https://api.resend.com/emails',{
-   method:'POST',headers:{authorization:'Bearer '+config.key,'content-type':'application/json','idempotency-key':message.id},
-   body:JSON.stringify({from:config.from,to:[message.email],...payload}),signal:AbortSignal.timeout(15000)
-  })
-  if(!result.ok)throw new Error('Não foi possível enviar o e-mail.')
+  const payload=message.kind==='invite'?invitationEmail(message,config.origin):recoveryPayload(message,config.origin)
+  await sendTransactional(message,config,payload)
  })
  async function invite(request,identity,settings,body){
   try{
    const url=new URL(request.url);fail(request.method==='POST','Método não permitido.',405);fail(request.headers.get('origin')===url.origin,'Origem inválida.',403)
    // Authenticate before exposing even provider-configuration status.
-   inviteActor(request,identity,stateFrom(database));fail(settings?.invitationOrigin===url.origin&&settings.origin===url.origin,'Configure APP_ORIGIN, EMAIL_FROM e RESEND_API_KEY para este ambiente.',503)
+   inviteActor(request,identity,stateFrom(database));fail(settings?.invitationOrigin===url.origin&&settings.origin===url.origin,'Configure APP_ORIGIN, EMAIL_FROM e a chave do provedor de e-mail para este ambiente.',503)
    fail(typeof body.personId==='string'&&body.personId.length<=100&&typeof body.requestId==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(body.requestId),'Identificador inválido.')
    let message,tokenHash;const time=Date.now()
    database.exec('BEGIN IMMEDIATE')
@@ -115,7 +107,7 @@ export function createRecovery(database,delivery){
     return reply({ok:true,message:invitation?'Senha definida. Bem-vindo(a)! Entre com seu e-mail e a nova senha.':'Senha redefinida. Entre com sua nova senha.'})
    }catch(error){database.exec('ROLLBACK');if(error.status)return reply({error:error.message},error.status);throw error}
   }
-  if(!settings)return reply({error:'Recuperação por e-mail indisponível. Solicite apoio à administração.'},503)
+  if(!settings||(settings.provider&&settings.origin!==new URL(request.url).origin))return reply({error:'Recuperação por e-mail indisponível. Solicite apoio à administração.'},503)
   const email=String(body.email||'').trim().toLowerCase()
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>300)return reply({error:'Informe um e-mail válido.'},400)
   const rateKey=digest(identity+'|'+(request.headers.get('cf-connecting-ip')||''))

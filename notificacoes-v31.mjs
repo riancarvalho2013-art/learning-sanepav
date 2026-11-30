@@ -1,3 +1,6 @@
+import {manualSchema,queueCandidatesV35} from './notificacoes-v35.mjs';
+import {readSnapshotV34,candidatesV34} from './notificacoes-v34.mjs';
+import {notificationPayload} from './email-notificacoes-v33.mjs';
 // Learning Academy V31 — transactional notifications, server-side only.
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -20,7 +23,7 @@ const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const titles={weekly:'Seu Pulse semanal está aberto',pulse:'Nova pesquisa Pulse disponível',pulseFriday:'Lembrete de pesquisa Pulse',pdi:'Nova ação de PDI',pdiUpdate:'Atualização no PDI',meeting:'Nova conversa 1:1 agendada',meetingUpdate:'Conversa 1:1 reagendada',feedback:'Solicitação de feedback',feedbackAnswer:'Seu feedback recebeu uma resposta',okr:'Novo OKR publicado',okrUpdate:'OKR atualizado',okrCheck:'Novo check-in de OKR',post:'Nova publicação na Intranet',legacy:'Nova notificação no Learning'};
 const pages={weekly:'Pulse',pulse:'Pulse',pulseFriday:'Pulse',pdi:'PDI',pdiUpdate:'PDI',meeting:'1:1',meetingUpdate:'1:1',feedback:'Feedback',feedbackAnswer:'Feedback',okr:'OKR',okrUpdate:'OKR',okrCheck:'OKR',post:'Intranet'};
 const legacyPages=new Set(['OKR','PDI','1:1','Feedback','Elogio','Desempenho','Pulse','Catálogo LMS','Missões','Intranet','Rede social']);
-export function candidates({state={},lxp={},assignments=[],companies=[],departments=[],secure=[]},now,since){
+export function candidates({state={},lxp={},assignments=[],companies=[],departments=[],secure=[],extra=null},now,since){
  const t=+now,d=day(t),h=Number(hour.format(new Date(t))),weekday=new Date(d+'T00:00:00Z').getUTCDay();
  const friday=shift(d,-((weekday+2)%7)),weeklyOpen=[5,6,0].includes(weekday)&&(weekday!==5||h>=9);
  const active=new Map(arr(state.users).filter(u=>u.active).map(u=>[u.id,u]));
@@ -32,10 +35,10 @@ export function candidates({state={},lxp={},assignments=[],companies=[],departme
  const manager=id=>{const m=active.get(id)?.manager;return same(id,m)&&active.get(m)?.role==='Líder'?m:null};
  const descends=(id,leader)=>{const seen=new Set();while(id&&same(id,leader)&&!seen.has(id)){if(id===leader)return true;seen.add(id);id=active.get(id)?.manager}return false};
  const result=new Map();
- const add=(kind,entity,recipient,at,{page=pages[kind],label=titles[kind],due='',version='',target=entity,priority=10}={})=>{
+ const add=(kind,entity,recipient,at,{page=pages[kind],label=titles[kind],due='',version='',target=entity,priority=10,legacyTitle=''}={})=>{
   if(!eligible(recipient)||!Number.isFinite(at)||at>t||at<Math.max(since,t-WINDOW)||!label||!page)return;
   const key=hash(JSON.stringify([kind,entity,recipient,version]));
-  result.set(key,{key,kind,recipient,email:active.get(recipient).email,page,label,due:validDate(due)?due:'',target:uuid(target)?target:'',at,priority});
+  result.set(key,{key,kind,recipient,email:active.get(recipient).email,first:active.get(recipient).name,legacyTitle,page,label,due:validDate(due)?due:'',target:uuid(target)?target:'',at,priority});
  };
  const events=arr(lxp.events);
  // The native weekly check-in opens Friday and closes Sunday. Never send after response.
@@ -72,9 +75,11 @@ export function candidates({state={},lxp={},assignments=[],companies=[],departme
   const actor=changed?m.mailScheduleChangedBy:m.createdBy;
   const target=[a,b].find(id=>id!==actor)||other;
   if(target)add('meeting',m.id,target,time(changed?m.mailScheduleChangedAt:m.createdAt),{label:changed?titles.meetingUpdate:titles.meeting,due:m.date,version:m.date,priority:2});
+  if(m.mailSharedChangedAt&&[a,b].includes(m.mailSharedChangedBy)&&time(m.mailSharedChangedAt)>Math.max(time(m.createdAt)||0,time(m.mailScheduleChangedAt)||0)){const recipient=[a,b].find(id=>id!==m.mailSharedChangedBy);add('meetingSharedUpdate',m.id,recipient,time(m.mailSharedChangedAt),{page:'1:1',label:'Conversa 1:1 atualizada',due:m.date,version:m.mailSharedChangedAt,priority:2});}
  }
  for(const f of arr(lxp.feedbackRequests)){
   if(!same(f.fromId,f.toId))continue;
+  if(f.kind==='direct'){if(f.status==='sent'&&company(f.fromId)===f.companyId)add('feedbackReceived',f.id,f.toId,time(f.createdAt),{page:'Feedback',label:'Você recebeu um feedback',priority:2});continue;}
   if(f.status==='requested')add('feedback',f.id,f.toId,time(f.createdAt),{priority:2});
   if(f.status==='answered')add('feedbackAnswer',f.id,f.fromId,time(f.updatedAt),{priority:2});
  }
@@ -91,6 +96,7 @@ export function candidates({state={},lxp={},assignments=[],companies=[],departme
   return [];
  }
  for(const o of arr(lxp.okrsV13)){
+  if(o.status==='closed'){if(o.mailClosedV35At)for(const id of okrAudience(o))if(id!==o.closedBy)add('okrClosed',o.id,id,time(o.mailClosedV35At),{page:'OKR',label:'OKR encerrado',priority:2});continue;}
   if(o.status!=='active')continue;
   const audience=okrAudience(o),history=arr(o.scopeHistory),last=history.at(-1);
   // A retarget must not replay the original publication to its newly assigned audience.
@@ -117,7 +123,7 @@ export function candidates({state={},lxp={},assignments=[],companies=[],departme
    else if(['Intranet','Rede social'].includes(n.page))allowed=arr(state.socialPosts).some(p=>p.id===n.target&&p.author===id);
    else if(n.page==='Catálogo LMS')allowed=arr(state.enroll).some(e=>e.person===id&&e.course===n.target);
    else if(n.page==='Missões')allowed=arr(state.missionEnrollments).some(e=>e.person===id&&(e.mission===n.target||e.id===n.target))||arr(state.missionAssignments).some(e=>e.person===id&&(e.mission===n.target||e.id===n.target));
-   if(allowed)add('legacy',n.id,id,time(n.at),{page:n.page==='Rede social'?'Intranet':n.page,label:'Você tem uma nova notificação em '+(n.page==='Rede social'?'Intranet':n.page),due:n.due,target:n.target,priority:4});
+   if(allowed)add('legacy',n.id,id,time(n.at),{page:n.page==='Rede social'?'Intranet':n.page,label:'Você tem uma nova notificação em '+(n.page==='Rede social'?'Intranet':n.page),due:n.due,target:n.target,priority:4,legacyTitle:n.title});
   }
  }
  // Keep deadline notices for the original modules and current PDI/OKR assignments.
@@ -131,15 +137,11 @@ export function candidates({state={},lxp={},assignments=[],companies=[],departme
  for(const e of arr(state.enroll))if(e.progress!==100&&arr(state.courses).some(c=>c.id===e.course))deadline(e.course,e.person,'Catálogo LMS',e.due);
  for(const a of arr(lxp.pdiActions))if(a.status!=='done'&&company(a.personId)===a.companyId)deadline(a.id,a.personId,'PDI',a.dueDate);
  for(const o of arr(lxp.okrsV13))if(o.status==='active'&&(o.scope||'individual')==='individual'&&okrAudience(o).includes(o.ownerId))deadline(o.id,o.ownerId,'OKR',o.endsOn);
+ for(const j of candidatesV34({state,lxp,assignments,companies,extra},now))result.set(j.key,j);
  return [...result.values()].sort((a,b)=>a.priority-b.priority||a.at-b.at||a.key.localeCompare(b.key));
 }
-export function payload(job,origin){
- const url=new URL('/',origin);url.searchParams.set('view',job.page);if(job.target)url.searchParams.set('item',job.target);
- const intro=job.kind==='weekly'?'Registre como foi sua semana. O Pulse semanal fica disponível até domingo.':'Acesse sua conta para consultar a novidade e realizar a ação, quando aplicável.';
- const date=job.due?'Data / prazo: '+job.due.split('-').reverse().join('/') : '';
- const subject='Learning Academy | '+job.label;
- return {subject,text:[job.label,intro,date,'Acessar Learning Academy: '+url].filter(Boolean).join('\n\n'),html:'<!doctype html><html lang="pt-BR"><body style="margin:0;background:#eef4fa;font-family:Arial,sans-serif;color:#173b60"><table role="presentation" width="100%" style="max-width:580px;margin:24px auto;background:white;border-radius:12px;overflow:hidden"><tr><td style="padding:24px;background:#174d85;color:white"><strong>Learning Academy</strong><p>Aprenda, evolua, desenvolva competências.</p></td></tr><tr><td style="padding:28px"><h2>'+escape(job.label)+'</h2><p>'+escape(intro)+'</p>'+(date?'<p>'+escape(date)+'</p>':'')+'<p><a href="'+escape(url)+'" style="display:inline-block;background:#216ab4;color:white;padding:14px 22px;border-radius:8px;text-decoration:none">Acessar Learning Academy</a></p><p style="font-size:12px;color:#53677a">Aviso automático. Informações de desenvolvimento são acessíveis somente após autenticação.</p></td></tr></table></body></html>'};
-}
+export function payload(job,origin){return notificationPayload(job,origin);}
+
 export function schema(db){db.exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS learning_mail_v31_meta(k TEXT PRIMARY KEY,v INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS learning_mail_v31_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,attempts INTEGER NOT NULL,next_at INTEGER NOT NULL,first_uncertain INTEGER NOT NULL,email_hash TEXT NOT NULL,created INTEGER NOT NULL,code INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS learning_mail_v31_daily(day TEXT PRIMARY KEY,attempts INTEGER NOT NULL);`);}
 function tx(db,fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
 function object(db,key){const r=db.prepare('SELECT body FROM objects WHERE key=?').get(key);return r?JSON.parse(Buffer.from(r.body).toString()):null}
@@ -151,7 +153,8 @@ export function snapshot(db){
    const rows=db.prepare("SELECT s.id,s.company_id,s.starts_on,s.ends_on,s.status,s.created_at,i.user_id FROM pulse_v5_surveys s JOIN pulse_v5_invites i ON i.survey_id=s.id WHERE s.status='published' AND i.responded=0").all(),map=new Map();
    for(const r of rows){if(!map.has(r.id))map.set(r.id,{...r,people:[]});map.get(r.id).people.push(r.user_id)}secure.push(...map.values());
   }
-  db.exec('COMMIT');return {state,lxp,assignments,companies,departments,secure};
+  const extra=readSnapshotV34(db);
+  db.exec('COMMIT');return {state,lxp,assignments,companies,departments,secure,extra};
  }catch(e){db.exec('ROLLBACK');throw e}
 }
 export function reserve(db,j,now,cap){return tx(db,()=>{
@@ -174,11 +177,14 @@ export function finish(db,key,t,status,duplicate=false){
 export async function tick(db,config,{now=new Date(),fetcher=globalThis.fetch,cap=250,batch=12}={}){
  const t=+now;
  db.prepare("INSERT OR IGNORE INTO learning_mail_v31_meta VALUES('since',?)").run(t);
+ db.prepare("INSERT OR IGNORE INTO learning_mail_v31_meta VALUES('v34_since',?)").run(t);
  const since=db.prepare("SELECT v FROM learning_mail_v31_meta WHERE k='since'").get().v;
  const paused=db.prepare("SELECT v FROM learning_mail_v31_meta WHERE k='pause_until'").get()?.v||0;if(paused>t)return 0;
  db.prepare('DELETE FROM learning_mail_v31_jobs WHERE created<?').run(t-45*DAY);
  db.prepare('DELETE FROM learning_mail_v31_daily WHERE day<?').run(shift(day(t),-45));
- const jobs=candidates(snapshot(db),now,since);
+ manualSchema(db);
+ db.prepare('DELETE FROM learning_mail_v35_manual WHERE created<?').run(t-45*DAY);
+ const jobs=queueCandidatesV35(db,{snapshot,candidates},now,since);
  let attempted=0;
  for(const j of jobs){
   if(attempted>=batch)break;
@@ -186,7 +192,7 @@ export async function tick(db,config,{now=new Date(),fetcher=globalThis.fetch,ca
   if(previous&&(['accepted','failed','uncertain','cancelled'].includes(previous.status)||previous.next_at>t))continue;
   if((db.prepare('SELECT attempts FROM learning_mail_v31_daily WHERE day=?').get(day(t))?.attempts||0)>=cap)break;
   // Re-read state before each dispatch; disabled accounts, completed surveys and scope changes cancel eligibility.
-  const live=candidates(snapshot(db),now,since).find(x=>x.key===j.key&&x.email===j.email);if(!live)continue;
+  const live=queueCandidatesV35(db,{snapshot,candidates},now,since).find(x=>x.key===j.key&&x.email===j.email);if(!live)continue;
   if(!reserve(db,live,now,cap))continue;
   attempted++;
   let status=0,duplicate=false;

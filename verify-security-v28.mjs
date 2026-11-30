@@ -31,8 +31,10 @@ try{
  // V39.1.1: use the real synchronous authentication limiter, not an async handler stub.
  assert.ok(source.includes("import {createAuthRateV391} from './estabilidade-v39-1.mjs'"),'Limitador V39.1 ausente do servidor');n++
  writeFileSync(join(tmp,'estabilidade-v39-1.mjs'),readFileSync(new URL('./estabilidade-v39-1.mjs',import.meta.url)))
+ // V41: real ingress module, never an asynchronous mock.
+ writeFileSync(join(tmp,'security-v41.mjs'),readFileSync(new URL('./security-v41.mjs',import.meta.url)))
  for(const m of source.matchAll(/^import \{([^}]+)\} from '\.\/(.+\.mjs)'$/gm)){
-  if(m[2]==='storage.mjs'||m[2]==='estabilidade-v39-1.mjs')continue
+  if(m[2]==='storage.mjs'||m[2]==='estabilidade-v39-1.mjs'||m[2]==='security-v41.mjs')continue
   const lines=m[1].split(',').map(x=>x.trim()).map(x=>x==='createRouteRegistry'?`export const ${x}=(rules,fallback)=>async req=>fallback(req)` :x==='guardLegacyOKR'?`export const ${x}=(req,ctx,fallback)=>fallback(req)`:`export const ${x}=async()=>new Response('stub')`)
   writeFileSync(join(tmp,m[2]),lines.join('\n'))
  }
@@ -58,6 +60,10 @@ try{
  for(let i=0;i<30;i++){r=await fetch(origin+'/api/request-password-reset',{method:'POST',headers:{origin},body:'{}'});eq(r.status,200);await r.text()}
  r=await fetch(origin+'/api/request-password-reset',{method:'POST',headers:{origin},body:'{}'});eq(r.status,429);eq(r.headers.get('retry-after'),'60');await r.text()
  r=await fetch(origin+'/api/reset-password',{method:'POST',headers:{origin},body:'{}'});eq(r.status,200);await r.text()
+ // Reject oversized uploads before handler allocation. Stub business handlers do not consume bodies.
+ r=await fetch(origin+'/api/evo/brand/logo?ext=png',{method:'POST',headers:{origin},body:Buffer.alloc(4*1024*1024+1)});eq(r.status,413);await r.text()
+ for(let i=0;i<22;i++){r=await fetch(origin+'/api/private-v41?secret=NEVER_LOG_V41',{method:'POST',body:'{}'});eq(r.status,403);await r.text()}
+ await new Promise(resolve=>setTimeout(resolve,50));eq(logs.includes('security_threshold_v41'),true);eq(logs.includes('NEVER_LOG_V41'),false)
  r=await fetch(origin+'/healthz');eq(r.status,200);eq((await r.json()).ok,true)
  r=await fetch(origin+'/readyz');eq(r.status,200);eq((await r.json()).checks.sqlite,'ready')
  await new Promise(r=>setTimeout(r,100));eq(logs.includes('unknown-private-id'),false);eq(logs.includes('/api/other'),true);eq(logs.includes('unhandled_request_error'),false)

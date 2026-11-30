@@ -34,5 +34,8 @@
     "test:social-v24": "node test-social-video-v24.mjs && node verify-social-v24.mjs",
     "test:video-v25": "node test-video-v25.mjs && node verify-video-v25.mjs",
     "test:v26": "node build.mjs && node verify-v26.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1174.0"
   }
 }

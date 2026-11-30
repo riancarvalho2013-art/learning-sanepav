@@ -19,6 +19,7 @@ let etag=id(), writes=0,forcedConflict=false
 const objects=new Map(),org={companies:[{id:A,name:'Empresa A',active:1},{id:B,name:'Empresa B',active:1}],assignments,grants:[]}
 objects.set('files/'+scorm.upload+'/index.html',{body:Buffer.from('<!doctype html><title>SCORM</title>'),etag:id()})
 const BUCKET={async get(key){if(key==='system/state-v1'){const snapshot=JSON.stringify(state),revision=etag;return {etag:revision,body:Buffer.from(snapshot),json:async()=>Object.assign(JSON.parse(snapshot),{organization:org})}}const item=objects.get(key);return item?{...item,json:async()=>JSON.parse(item.body.toString()),text:async()=>item.body.toString()}:null},async put(key,value,opts){if(key==='system/state-v1'){if(forcedConflict){forcedConflict=false;etag=id();return null}if(opts.onlyIf.etagMatches!==etag)return null;state=JSON.parse(value);etag=id();writes++;return {etag}}const old=objects.get(key);if(opts?.onlyIf?.etagDoesNotMatch==='*'&&old)return null;const t=id();objects.set(key,{etag:t,body:Buffer.from(value)});return {etag:t}}}
+BUCKET.commitCertificatePairV391=async(cert,guard)=>{const state=await BUCKET.get('system/state-v1');assert.equal(state.etag,guard.requireStateEtag);const ik='evolution/v1/issued/'+cert.enrollmentId,vk='evolution/v1/verification/'+cert.code;if(!await BUCKET.get(ik))await BUCKET.put(ik,JSON.stringify(cert),{onlyIf:{etagDoesNotMatch:'*'}});if(!await BUCKET.get(vk))await BUCKET.put(vk,JSON.stringify({courseTitle:cert.courseTitle,issuedAt:cert.issuedAt,brandTitle:cert.brandTitle}),{onlyIf:{etagDoesNotMatch:'*'}});return cert};
 const DOMAIN={allowedCompanies(s,u){return u.role==='Administrador'?[A,B]:[assignments.get(u.id)?.company_id].filter(Boolean)},canSeePerson(s,u,p){return u.role==='Administrador'||p===u.id}}
 const ctx={BUCKET,DOMAIN,assessmentDb:db},runtime=createScormRuntime(),handlers=[{exact:'/api/progress',handler:r=>handleCompletionV11(r,ctx)},{prefix:'/api/completion/v11/',handler:r=>handleCompletionV11(r,ctx)},{prefix:'/api/scorm/v3/',handler:r=>runtime(r,ctx)},{prefix:'/api/assessment/v6/',handler:r=>handleAssessmentsV6(r,{...ctx,onAssessmentSubmitted:(req,c)=>reconcileCompletion(req,ctx,c)})},{prefix:'/api/evo/',handler:r=>handleEvolution(r,ctx)},{prefix:'/api/reports/v3/',handler:r=>handleReportsV3(r,ctx)}]
 const router=createRouteRegistry(handlers,()=>new Response('fallback',{status:404}));let calls=0,checks=0
@@ -54,6 +55,14 @@ try{
  same((await call('/api/scorm/v3/commit',learner,{...ticket,cmi:{'cmi.completion_status':'completed','cmi.success_status':'failed'}})).progress,1)
  same((await call('/api/scorm/v3/commit',learner,{...ticket,cmi:{'cmi.completion_status':'completed','cmi.success_status':'passed','cmi.suspend_data':'S'.repeat(60000)}})).progress,100)
  same(completionClassification(row(es)),'scorm');same(row(es).cmi['cmi.suspend_data'].length,60000)
+ // V39.1: simulated process restart uses a new runtime and the last persisted CMI.
+ const restartedV391=createScormRuntime();
+ const restartedReqV391=(path,body)=>new Request(origin+path,{method:body===undefined?'GET':'POST',headers:{'oai-authenticated-user-id':identity,origin,'content-type':'application/json',cookie:'learning='+tokens.get(learner.id)},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const staleV391=await restartedV391(restartedReqV391('/api/scorm/v3/commit',{...ticket,cmi:{'cmi.core.lesson_status':'passed'}}),ctx);same(staleV391.status,403);
+ const resumedV391=await restartedV391(restartedReqV391('/api/scorm/v3/launch?enrollment='+es.id),ctx);same(resumedV391.status,200);const newTicketV391=await resumedV391.json();same(newTicketV391.url===launch.url,false);
+ same(row(es).cmi['cmi.suspend_data'].length,60000);
+ const resumedContentV391=await restartedV391(restartedReqV391(newTicketV391.url),ctx);same(resumedContentV391.status,200);const resumedHtmlV391=await resumedContentV391.text();assert.match(resumedHtmlV391,/resume/);assert.ok(resumedHtmlV391.includes('S'.repeat(60000)));
+
  await progress(learner,ev,{progress:40});same(row(ev).progress,40);await progress(learner,ev,{progress:100});same(completionClassification(row(ev)),'manual');await progress(learner,eb,{progress:100});same(row(eb).progress,100)
  const report=await call('/api/reports/v3/summary?company='+A,admin);const metric=k=>report.metrics.find(x=>x.code==='learning.'+k).value
  same(metric('completed'),metric('completion_legacy')+metric('completion_manual')+metric('completion_quiz')+metric('completion_scorm'));same(metric('completion_assessed'),1)

@@ -71,10 +71,10 @@ export function createDomain(database) {
     const own = organization.assignments.get(user.id)
     if (['RH/DHO','Diretoria'].includes(user.role)) return Boolean(target && allowedCompanies(state,user).includes(target.company_id))
     if (user.role !== 'Líder') return false
-    if ((target?.company_id || null) !== (own?.company_id || null)) return false
+    if (!own?.company_id || !target?.company_id || target.company_id !== own.company_id || !organization.companies.some(c=>c.id===own.company_id)) return false
     const visited = new Set()
     let person = state.users.find(item => item.id === targetId)
-    while (person?.manager && !visited.has(person.id)) {
+    while (person?.manager && !visited.has(person.id) && organization.assignments.get(person.id)?.company_id===own.company_id) {
       visited.add(person.id)
       if (person.manager === user.id) return true
       person = state.users.find(item => item.id === person.manager)

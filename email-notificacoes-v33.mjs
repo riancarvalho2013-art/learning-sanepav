@@ -1,3 +1,5 @@
+import {renderEmailV37} from './email-compatibilidade-v37.mjs';
+import {pageV34,actionV34,variantsV34} from './notificacoes-v34.mjs';
 /** V33: presentation only; V31 remains authoritative for recipients, timing and queue. */
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -33,6 +35,8 @@ const variants={
  praiseUpdate:['Reconhecimento atualizado','Há uma atualização de reconhecimento no seu perfil. Consulte a plataforma.','Ver reconhecimento'],
  reset:['Recupere seu acesso','Você solicitou a recuperação de acesso. Defina uma nova senha pessoal para voltar à sua jornada.','Definir nova senha'],
 };
+Object.assign(variants,{okrClosed:['OKR encerrado','Um objetivo que você acompanha foi encerrado. Consulte os resultados autorizados na plataforma.','Consultar OKR'],meetingSharedUpdate:['Conversa 1:1 atualizada','Os combinados ou a pauta de uma conversa foram atualizados. Confira os detalhes na sua conta.','Consultar conversa']});
+Object.assign(pages,pageV34);Object.assign(action,actionV34);Object.assign(variants,variantsV34);
 const legacy={
  'Intranet':{'Novo comentário na sua publicação':'comment','Nova reação à sua publicação':'reaction'},
  'Rede social':{'Novo comentário na sua publicação':'comment','Nova reação à sua publicação':'reaction'},
@@ -73,36 +77,8 @@ export function recoveryPayload(message,origin){
 function makePayload(c,url,base,subject='Learning Academy | '+c.title){
  return {subject,text:[c.first?'Olá, '+c.first+'!':'Olá!',c.module,c.title,c.body,c.due,c.cta+': '+url,c.note].filter(Boolean).join('\n\n'),html:render(c,url,base)};
 }
-const font='Inter, Arial, Helvetica, sans-serif';
-function render(c,access,base){
- const url=esc(access.href),asset=n=>esc(new URL('/email-v32-'+n+'.png',base).href);
- const img=(n,w,h,alt='',style='')=>`<img src="${asset(n)}" width="${w}" height="${h}" alt="${esc(alt)}" border="0" style="display:block;border:0;outline:none;text-decoration:none;${style}">`;
- // Table-based structure and solid-color fallbacks are intentional for classic Outlook.
- return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>Learning Academy — Notificação</title><style>
- @media only screen and (max-width:480px){.la-body{padding:25px 20px!important}.la-greeting{font-size:29px!important}.la-copy{font-size:16px!important}.la-cta{font-size:16px!important;padding:14px 12px!important}.la-note{padding:12px!important}.la-shell{padding:12px 6px!important}}
- </style></head><body style="margin:0;padding:0;background-color:#e8f5fd;color:#081d50;font-family:${font};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
- <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#e8f5fd" style="background-color:#e8f5fd;background-image:url('${asset('background')}');background-size:cover;background-position:center top;"><tr><td class="la-shell" align="center" style="padding:30px 12px;">
- <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
- <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #d5e8f8;border-radius:17px;border-collapse:separate;overflow:hidden;">
- <tr><td bgcolor="#e7f6ff" style="background-color:#e7f6ff;padding:0;color:#081d50;font-size:24px;font-weight:bold;">${img('header',600,198,'Learning Academy — Aprendizagem e desenvolvimento','width:100%;max-width:600px;height:auto;')}</td></tr>
- <tr><td class="la-body" bgcolor="#ffffff" style="padding:26px 38px 30px;background-color:#ffffff;color:#081d50;font-family:${font};">
- <p style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#0754e7;margin:0 0 10px;">${esc(c.module)}</p>
- <h1 class="la-greeting" style="font-family:${font};font-size:32px;line-height:1.18;font-weight:800;letter-spacing:-.7px;margin:0 0 10px;color:#081d50;">${esc(c.title)}</h1>
- ${img('line',75,8,'','margin:0 0 16px;')}
- <p class="la-copy" style="font-size:18px;line-height:1.42;margin:0 0 12px;color:#081d50;">${c.first?'Olá, <strong>'+esc(c.first)+'!</strong>':'Olá!'}</p>
- <p class="la-copy" style="font-family:${font};font-size:18px;line-height:1.42;margin:0 0 15px;color:#081d50;">${esc(c.body)}</p>
- ${c.due?'<p style="font-size:16px;color:#042a65;margin:0 0 18px;font-weight:700;">'+esc(c.due)+'</p>':''}
- <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 27px;max-width:100%;"><tr><td bgcolor="#0754e7" style="background-color:#0754e7;background-image:linear-gradient(115deg,#1731f5,#0754e7 62%,#009df9);border-radius:13px;" align="center">
- <a class="la-cta" href="${url}" style="display:block;border:1px solid #0754e7;border-radius:13px;padding:15px 23px;color:#ffffff;text-decoration:none;font-family:${font};font-weight:700;font-size:19px;line-height:1.25;mso-padding-alt:0;"> <span style="mso-text-raise:10pt;">${esc(c.cta)}&nbsp; <img src="${asset('arrow')}" width="18" height="16" alt="→" style="display:inline-block;vertical-align:middle;border:0;color:#ffffff;"> </span> </a>
- </td></tr></table>
- <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#e8f5fd" style="width:100%;background-color:#e8f5fd;border-radius:11px;border-collapse:separate;"><tr><td class="la-note" style="padding:16px;">
- <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="42" valign="middle" style="width:42px;padding-right:12px;">${img('shield',29,34)}</td><td valign="middle" style="border-left:1px solid #b4d9f4;padding-left:12px;font-family:${font};font-size:14px;line-height:1.45;color:#081d50;">${esc(c.note)}</td></tr>
- <tr><td colspan="2" height="1" style="height:1px;padding-top:14px;border-bottom:1px solid #b4d9f4;font-size:1px;line-height:1px;">&nbsp;</td></tr>
- <tr><td width="42" valign="top" style="width:42px;padding:14px 12px 0 0;">${img('link',28,28)}</td><td valign="top" style="padding:14px 0 0 12px;font-family:${font};font-size:13px;line-height:1.5;color:#081d50;"><strong>Se o botão não abrir, copie este endereço:</strong><br><a href="${url}" style="color:#0754e7;text-decoration:underline;overflow-wrap:anywhere;word-break:break-all;">${url}</a></td></tr></table>
- </td></tr></table></td></tr>
- <tr><td bgcolor="#092756" style="padding:0;background-color:#092756;color:#ffffff;font-family:${font};font-size:13px;">${img('footer',600,60,'Learning Academy · Aprendizagem e desenvolvimento','width:100%;max-width:600px;height:auto;')}</td></tr>
- </table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>`;
-}
+function render(c,access,base){return renderEmailV37(c,access,base);}
+
 export function patchV31(src){
  const imp="import {notificationPayload} from './email-notificacoes-v33.mjs';";
  if(src.includes(imp)&&src.includes('return notificationPayload(job,origin);'))return src;

@@ -230,5 +230,45 @@
   "/okr-report-v27.js": {
     "file": "web-okr-report-v27.js",
     "mime": "text/javascript;charset=utf-8"
+  },
+  "/email-v32-header.png": {
+    "file": "email-v32-header.png",
+    "mime": "image/png"
+  },
+  "/email-v32-footer.png": {
+    "file": "email-v32-footer.png",
+    "mime": "image/png"
+  },
+  "/email-v32-line.png": {
+    "file": "email-v32-line.png",
+    "mime": "image/png"
+  },
+  "/email-v32-shield.png": {
+    "file": "email-v32-shield.png",
+    "mime": "image/png"
+  },
+  "/email-v32-link.png": {
+    "file": "email-v32-link.png",
+    "mime": "image/png"
+  },
+  "/email-v32-arrow.png": {
+    "file": "email-v32-arrow.png",
+    "mime": "image/png"
+  },
+  "/email-v32-background.png": {
+    "file": "email-v32-background.png",
+    "mime": "image/png"
+  },
+  "/web-usabilidade-v38.css": {
+    "file": "web-usabilidade-v38.css",
+    "mime": "text/css;charset=utf-8"
+  },
+  "/web-usabilidade-v38.js": {
+    "file": "web-usabilidade-v38.js",
+    "mime": "text/javascript;charset=utf-8"
+  },
+  "/topbar-v40-1.css": {
+    "file": "web-topbar-v40-1.css",
+    "mime": "text/css;charset=utf-8"
   }
 }

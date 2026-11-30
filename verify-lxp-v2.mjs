@@ -13,7 +13,8 @@ const DOMAIN={
  decorateState(s){Object.defineProperty(s,'organization',{value:{companies:[{id:A,name:'Sanepav',active:1},{id:B,name:'Beta Clean',active:1}],assignments:assigned,grants:[]},configurable:true});return s}
 }
 const store=new Map([['system/state-v1',{etag:'initial',body:Buffer.from(JSON.stringify(raw))}]])
-const BUCKET={async get(k){const entry=store.get(k);if(!entry)return null;return {etag:entry.etag,body:entry.body,json:async()=>k==='system/state-v1'?DOMAIN.decorateState(JSON.parse(entry.body.toString())):JSON.parse(entry.body.toString())}},async put(k,v,options){const existing=store.get(k);if(options?.onlyIf?.etagMatches&&existing?.etag!==options.onlyIf.etagMatches)return null;if(options?.onlyIf?.etagDoesNotMatch==='*'&&existing)return null;const etag=rid();store.set(k,{etag,body:Buffer.from(v)});return {etag}}}
+let simulateStaleV39=false;
+const BUCKET={async get(k){const entry=store.get(k);if(!entry)return null;return {etag:entry.etag,body:entry.body,json:async()=>k==='system/state-v1'?DOMAIN.decorateState(JSON.parse(entry.body.toString())):JSON.parse(entry.body.toString())}},async put(k,v,options){if(k==='lxp/v2/state'&&simulateStaleV39){simulateStaleV39=false;const old=store.get('system/state-v1');store.set('system/state-v1',{...old,etag:rid()})}if(options?.requireStateEtag!==undefined&&store.get('system/state-v1')?.etag!==options.requireStateEtag)return null;const existing=store.get(k);if(options?.onlyIf?.etagMatches&&existing?.etag!==options.onlyIf.etagMatches)return null;if(options?.onlyIf?.etagDoesNotMatch==='*'&&existing)return null;const etag=rid();store.set(k,{etag,body:Buffer.from(v)});return {etag}}}
 const date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
 async function call(path,{as=admin,method='GET',body,origin='https://learning.test'}={}){
  const state=JSON.parse(store.get('system/state-v1').body.toString());state.sessions[0].person=as;store.set('system/state-v1',{etag:rid(),body:Buffer.from(JSON.stringify(state))})
@@ -70,4 +71,27 @@ r=await call('feedback/answer',{as:outsider,method:'POST',body:{id:feedbackId,an
 r=await call('feedback/answer',{as:workers[1],method:'POST',body:{id:feedbackId,answer:'Boa evolução'}});assert.equal(r.ok,true)
 r=await call('feedback',{as:workers[0]});assert.equal(r.items[0].answer,'Boa evolução')
 r=await call('feedback',{as:admin});assert.equal(r.items.length,0)
+// V35 regression: exercise the real LXP route, not only the mailer.
+const direct35={toId:workers[1],topic:'Contribuição na entrega',answer:'Conteúdo privado do feedback espontâneo',requestId:rid()};
+r=await call('feedback/people',{as:workers[0]});assert(r.items.some(p=>p.id===workers[1]));assert(!r.items.some(p=>p.id===outsider||p.id===workers[0]));
+r=await call('feedback/send',{as:workers[0],method:'POST',body:direct35});assert.equal(r.httpStatus,201);assert.equal(r.id,direct35.requestId);
+r=await call('feedback/send',{as:workers[0],method:'POST',body:direct35});assert.equal(r.httpStatus,200);assert.equal(r.idempotent,true);
+r=await call('feedback/send',{as:workers[0],method:'POST',body:{...direct35,answer:'Alteração indevida'}});deny(r,409);
+r=await call('feedback/send',{as:workers[0],method:'POST',body:{...direct35,toId:outsider,requestId:rid()}});deny(r,403);
+r=await call('feedback/send',{as:workers[0],method:'POST',origin:'https://evil.test',body:{...direct35,requestId:rid()}});deny(r,403);
+r=await call('feedback',{as:workers[1]});assert.equal(r.items.find(x=>x.id===direct35.requestId).answer,direct35.answer);
+r=await call('feedback',{as:admin});assert(!r.items.some(x=>x.id===direct35.requestId));
+r=await call('feedback',{as:outsider});assert(!r.items.some(x=>x.id===direct35.requestId));
+r=await call('feedback/answer',{as:workers[1],method:'POST',body:{id:direct35.requestId,answer:'Resposta não solicitada'}});deny(r,409);
+console.log('V35: feedback direto, idempotência, origem e privacidade validados pelo handler LXP.');
 console.log('LXP V2: fluxos críticos de autorização, avaliação, Pulse, PDI, 1:1 e feedback passaram.')
+
+// V39: authorization snapshot, overview isolation, and immutable conversation participants.
+const beforeV39=store.get('lxp/v2/state').body.toString();simulateStaleV39=true;
+r=await call('meetings',{as:workers[0],method:'POST',body:{otherId:workers[1],date,agenda:'Não persistir após mudança de autorização'}});deny(r,409);assert.equal(store.get('lxp/v2/state').body.toString(),beforeV39);
+r=await call('meetings',{as:workers[0],method:'POST',body:{id:meetingId,otherId:workers[2],date,agenda:'Não trocar participante'}});deny(r,409);
+r=await call('meetings',{as:workers[0],method:'POST',body:{id:meetingId,otherId:workers[1],date,agenda:'Atualização válida'}});assert.equal(r.httpStatus,200);
+r=await call('pulse',{as:admin,method:'POST',body:{title:'Pesquisa empresa B',companyId:B,startDate:date,endDate:date,departmentIds:[]}});assert.equal(r.httpStatus,201);
+const hrAssignmentV39=assigned.get(hr);assigned.delete(hr);try{r=await call('overview',{as:hr});assert.equal(r.management.pulseSurveys,2);r=await call('overview?company='+B,{as:hr});deny(r,403)}finally{assigned.set(hr,hrAssignmentV39)}
+r=await call('meetings',{as:workers[0],method:'POST',body:[]});deny(r,400);
+console.log('V39: escopo, concorrência, participantes e JSON validados.');

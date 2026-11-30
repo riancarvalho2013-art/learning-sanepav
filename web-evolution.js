@@ -102,7 +102,8 @@ function enhanceCourses(){
    if(!course)continue
    const wrap=document.createElement('div');wrap.className='dna-admin-actions'
    wrap.innerHTML='<button type="button" data-act="evo-delete-course" data-id="'+esc(course.id)+'" data-revision="'+esc(course.revision||0)+'">Excluir curso sem vínculos</button>'
-   card.appendChild(wrap)
+   const management=card.closest('.la404-catalog-grid')&&card.querySelector(':scope > details.la23-manage');
+   (management||card).appendChild(wrap)
  }
 }
 function afterDraw(){decorateNav();applyBrand();enhanceCourses()}

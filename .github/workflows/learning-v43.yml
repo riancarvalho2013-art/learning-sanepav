@@ -49,8 +49,11 @@ jobs:
           node --check platform.mjs
           node --check tenant-security-v43.mjs
           node --check kirkpatrick-v7.mjs
+          node --check scorm-v3.mjs
+          node --check completion-v11.mjs
           node --check verify-tenant-v43.mjs
           node --check verify-media-v43.mjs
+          node --check verify-scorm-tenant-v43.mjs
 
       - name: Run multi-tenant security tests
         run: |
@@ -64,6 +67,13 @@ jobs:
           set -o pipefail
           node verify-media-v43.mjs 2>&1 |
             tee "$RUNNER_TEMP/v43-security/media.log"
+
+      - name: Run SCORM tenant security tests
+        if: success()
+        run: |
+          set -o pipefail
+          node verify-scorm-tenant-v43.mjs 2>&1 |
+            tee "$RUNNER_TEMP/v43-security/scorm.log"
 
       - name: Publish security evidence
         if: always()

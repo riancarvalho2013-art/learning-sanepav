@@ -1,4 +1,3 @@
-
 name: Learning Academy - V43 Security
 
 on:
@@ -46,12 +45,25 @@ jobs:
         run: node build.mjs
 
       - name: Validate syntax
-        run: node --check verify-tenant-v43.mjs
+        run: |
+          node --check platform.mjs
+          node --check tenant-security-v43.mjs
+          node --check kirkpatrick-v7.mjs
+          node --check verify-tenant-v43.mjs
+          node --check verify-media-v43.mjs
+
       - name: Run multi-tenant security tests
         run: |
           set -o pipefail
           node verify-tenant-v43.mjs 2>&1 |
             tee "$RUNNER_TEMP/v43-security/tenant.log"
+
+      - name: Run media authorization tests
+        if: success()
+        run: |
+          set -o pipefail
+          node verify-media-v43.mjs 2>&1 |
+            tee "$RUNNER_TEMP/v43-security/media.log"
 
       - name: Publish security evidence
         if: always()

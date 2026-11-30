@@ -1,10 +1,11 @@
 /** V42: materialize the reviewed V41 build in disposable checkouts; never touch a live DB. */
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync,readdirSync,mkdirSync,lstatSync,realpathSync,existsSync,copyFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,readdirSync,mkdirSync,realpathSync,existsSync,copyFileSync} from 'node:fs';
 import {resolve,relative,dirname,isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-export const BASE='58c79a461699fb07fd119ceb7c8594a4d6b3afd7';
+// Freeze the exact reviewed head including the SCORM fixes and updated browser test.
+export const BASE='4da9dec7433bdac45cf930bb291b86c6577844a5';
 export const STAGES=['pipeline-v39-1.mjs','people-analytics-v40.mjs','topbar-v40-1.mjs','fluidez-v40-2.mjs','sidebar-v40-3.mjs','sidebar-v40-3-1.mjs','catalogo-v40-4.mjs','topbar-v40-5.mjs','security-v41.mjs','contas-v41-a.mjs'];
 const oldInstall='RUN '+STAGES.map((p,i)=>'node '+p+(i?' --install':'')).join(' && ');
 const oldNpm='RUN npm install --no-save --package-lock=false --ignore-scripts --omit=dev --no-audit --no-fund @aws-sdk/client-s3@3.1174.0';
@@ -42,6 +43,8 @@ export function main(source,out){
  source=realpathSync(source);out=resolve(out);const rel=relative(source,out);fail(rel==='..'||rel.startsWith('../')||isAbsolute(rel),'Destino precisa estar fora do checkout.');fail(!existsSync(out),'Destino já existe; use uma pasta nova.');
  const head=run('git',['rev-parse','HEAD'],source,{capture:true}).toString().trim();
  const dirty=run('git',['status','--porcelain','--untracked-files=all'],source,{capture:true}).toString().trim();fail(!dirty,'Checkout sujo; commit as alterações antes de executar.');
+ // Require ancestry as well as the exact allowlist: no arbitrary snapshots.
+ run('git',['merge-base','--is-ancestor',BASE,head],source);
  const changed=run('git',['diff','--name-only','-z',BASE,head],source,{capture:true}).toString().split('\0').filter(Boolean);assertAllowedDiff(changed);
  mkdirSync(out,{recursive:true});const first=join(out,'baseline-materialized'),candidate=join(out,'candidate'),report=join(out,'evidence'),upload=join(out,'upload');mkdirSync(report);
  extract(source,head,first);extract(source,head,candidate);
@@ -51,7 +54,6 @@ export function main(source,out){
  const docker=join(candidate,'Dockerfile'),pkg=join(candidate,'package.json');writeFileSync(docker,consolidateDocker(readFileSync(docker,'utf8')));writeFileSync(pkg,consolidatePackage(readFileSync(pkg,'utf8')));
  run('npm',['install','--package-lock-only','--ignore-scripts','--no-audit','--no-fund'],candidate);
  const lock=JSON.parse(readFileSync(join(candidate,'package-lock.json'),'utf8'));fail(lock.packages?.['node_modules/@aws-sdk/client-s3']?.version==='3.1174.0','Lockfile não contém versão S3 esperada.');
- // Only expected build metadata may differ from the independently materialized baseline.
  const final=inventory(candidate),metadata=new Set(['Dockerfile','package.json','package-lock.json']);const extra=changes(materialized,final);fail(extra.every(x=>metadata.has(x.path)),'Mudança inesperada após consolidação: '+extra.map(x=>x.path).join(', '));
  for(const p of Object.keys(final).filter(p=>/\.(mjs|js)$/.test(p)))run(process.execPath,['--check',p],candidate);
  const all=changes(original,final);fail(all.every(x=>x.action!=='delete'),'Entrega incremental não pode apagar arquivos.');

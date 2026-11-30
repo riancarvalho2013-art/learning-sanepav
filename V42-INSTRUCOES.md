@@ -1,25 +1,20 @@
-# Learning Academy — V42, consolidação arquitetural (início controlado)
+# Learning Academy — V42: retomada isolada da consolidação
 
-**Estado:** ferramenta de consolidação entregue, não homologada. Não é um ZIP de código já materializado. Base fixada em `58c79a461699fb07fd119ceb7c8594a4d6b3afd7` (V41 unificada). Esta base foi conferida pelo GitHub. Se a base mudou, interromper e revisar em vez de forçar a ferramenta.
+Estado: correção de preparação, não aplicada ao GitHub nem homologada.
+Base exata: `4da9dec7433bdac45cf930bb291b86c6577844a5` (27/11/2026).
 
-## Upload inicial sem terminal
+## Aplicação
+1. Confira se a branch `homologacao-dna` ainda aponta para a base acima. Se mudou, interrompa para revisar as diferenças.
+2. Crie `v42-reengenharia` a partir desse commit, sem conectar a branch ao Railway.
+3. Substitua nesta branch os três arquivos deste pacote, incluindo `.github/workflows/learning-v42.yml` (pasta oculta). Não substitua `verify-browser-v13.py` nem os arquivos SCORM: os ajustes atuais estão incluídos na base.
+4. Faça commit. O workflow da branch isolada deverá iniciar via push. Em caso de falha, consulte o artefato `Learning-Academy-V42-Evidencias`. Não desative gates nem altere a base sem revisão.
+5. Somente se todos os gates passarem, baixe `Learning-Academy-V42-Candidato`, confira os hashes e a lista de alterações do manifesto. Crie outra branch a partir da base atual revisada e aplique os arquivos materializados e o lockfile nela. Preserve os módulos históricos ainda importados. Não conecte essa branch ao Railway.
+6. Antes de abrir PR para `homologacao-dna`, configure a CI definitiva para executar os testes diretamente sobre as fontes materializadas, sem reinstaladores; repita build, auditoria, E2E e restauração isolada. Não reutilize o workflow de materialização nessa branch. Não faça merge sem revisão.
 
-1. No GitHub, selecione `homologacao-dna` e crie a branch `v42-consolidacao` a partir dela. Não conecte essa branch ao serviço Railway de produção.
-2. Nessa branch, faça upload de `v42-consolidar.mjs`, `verify-v42-consolidar.mjs` e, opcionalmente, deste `V42-INSTRUCOES.md` na raiz. Commit apenas na branch nova.
-3. Na mesma branch, use Add file → Create new file. Informe o nome completo `.github/workflows/learning-v42.yml` e cole **exatamente** o conteúdo do arquivo de mesmo nome no ZIP (pastas ocultas podem não aparecer no explorador). Commit na branch nova. O push iniciará a execução se Actions estiver habilitado; não é necessário CMD.
-4. Em Actions, abra a execução **Learning Academy - V42 consolidation**. Confira os logs e baixe `Learning-Academy-V42-Evidencias` mesmo se falhar. O artefato `Learning-Academy-V42-Candidato` só é publicado quando todos os gates configurados passam.
-5. Não faça merge automático. Se o candidato for gerado, compare o manifesto e os resultados, faça revisão de segurança e de regressão; aplique os arquivos do artefato em **outra branch derivada da V41**, mantendo os instaladores históricos que ainda são módulos importados. O pacote contém apenas arquivos alterados/adicionados; não apague outros arquivos. O arquivo V42-MANIFESTO.json identifica hashes e o estado não homologado. V42-GATES.txt identifica o que passou na execução.
+## Mudanças e justificativa
+O consolidador anterior fixava a base `58c79a461699fb07fd119ceb7c8594a4d6b3afd7`, rejeitando alterações posteriores de `scorm-v3.mjs`, `web-scorm-v3.js`, `web-scorm-v3.css` e `verify-browser-v13.py`. A comparação de commits e seus patches foi consultada. Esta retomada fixa explicitamente o commit mais recente revisado, exige ancestralidade e mantém a lista estrita de arquivos de preparação permitidos. O teste E2E atual já seleciona `progress.okr-progress[value="50"]` no objetivo específico e verifica a persistência via API.
 
-## O que o código realiza
+O workflow permanece com acesso de leitura, não publica no Railway, não modifica a branch principal, não usa dados reais e mantém todos os gates anteriores. O candidato materializa o código em duas cópias independentes, compara SHA-256, elimina a etapa de reescrita por instaladores do Dockerfile e substitui a instalação sem lockfile por `npm ci` com lockfile gerado. O lockfile deve ser versionado na entrega final. Não há garantia de equivalência das dependências transitivas da antiga imagem.
 
-- Confere que a árvore de origem corresponde à V41 mais os arquivos autorizados para esta ferramenta. Trabalha com dois arquivos tar gerados por `git archive`, em pastas novas fora do checkout. Não usa o banco de produção.
-- Executa exatamente a sequência ativa do Dockerfile V41 (11 instaladores internos ao pipeline e 9 seguintes), de modo independente nas duas cópias. Compara SHA-256 de todos os arquivos. Não confunde equivalência de fonte com teste funcional.
-- Materializa o código resultante, remove a instrução que reaplica os instaladores no Dockerfile e mantém todos os comandos de teste anteriores. Declara a mesma dependência direta S3 (3.1174.0) e gera o lockfile real com npm; troca a instalação por `npm ci`.
-- Bloqueia exclusões inesperadas, alterações fora do escopo, links simbólicos e diferenças não justificadas entre as duas materializações. Verifica sintaxe JS/MJS.
-- Workflow executa builds baseline/candidato, auditoria npm e o teste real de navegador/restauração existente. Nenhum gate é desativado para liberar um candidato.
-
-## Limites e próximos trabalhos dentro da própria V42
-
-Não houve acesso a clone completo local: resolução DNS indisponível. Node local 22.16.0, projeto Node 24; não há Docker local. Foram executados oito testes dos utilitários, não os testes integrais da aplicação. O workflow também não foi executado neste ambiente. Se a auditoria npm ou o E2E antigo falhar, o bloqueio é intencional; não use o candidato para produção. A ferramenta não corrige por si só as regras de autorização, a duplicidade de autenticação, os contratos das APIs, a normalização do banco ou o design system. Essas atividades exigem a árvore materializada, revisão e testes integrais. O teste E2E existente cobre apenas os cenários nele descritos; ampliar a cobertura por módulo, perfil e resolução ainda é necessário. O lockfile é gerado pela resolução do npm no momento da execução; não prova equivalência byte a byte das dependências transitivas do deploy anterior. Actions e proteção obrigatória de branch dependem das configurações do GitHub. Não há mudança de produção, remoção de dados ou publicação automática.
-
-A V42 não está concluída. Manter as quatro etapas acordadas, sem novas subversões. V43 segurança/dados, V44 qualidade funcional e V45 homologação continuam reservadas.
+## Limitações
+O ambiente local tem Node 22, não dispõe de Docker e não resolve github.com. O GitHub recusou criação de branch (403: Resource not accessible by integration). Nenhum commit, build integral ou deploy foi realizado. A correção é de preparação; a V42 só será concluída após materialização, versionamento e gates aprovados. O sucesso da V42 não equivale à homologação empresarial V45.

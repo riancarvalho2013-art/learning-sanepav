@@ -94,8 +94,8 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     go('Pulse')
                     tab.get_by_text('Pulse de sentimentos', exact=True).first.wait_for()
 
-                    go('Eficácia dos treinamentos')
-                    tab.get_by_text('Nenhum treinamento disponível neste recorte.', exact=False).wait_for()
+                    fix(V42): Kirkpatrick E2E
+                    validation and diagnostics
 
                     assert not errors, errors
                     ctx.close()

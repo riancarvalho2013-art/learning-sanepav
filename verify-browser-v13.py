@@ -105,9 +105,13 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                         c['id'] == company['id']
                         for c in options['companies']
                     ), 'Empresa QA não autorizada no Kirkpatrick'
-                    assert not options['courses'], (
-                        'A base QA deveria estar sem cursos'
+
+                    course = next(
+                        (c for c in options['courses']
+                         if c['title'] == 'Boas-vindas à Sanepav'),
+                        None
                     )
+                    assert course is not None, 'Curso inicial ausente'
 
                     tasks, _ = request(
                         origin,
@@ -116,22 +120,62 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     )
                     assert isinstance(tasks['items'], list)
 
+                    summary, _ = request(
+                        origin,
+                        '/api/kirkpatrick/v7/summary?company='
+                        + company['id'] + '&course=' + course['id'],
+                        cookie=cookie
+                    )
+                    assert summary['companyId'] == company['id']
+                    assert summary['courseId'] == course['id']
+                    assert all(
+                        level in summary
+                        for level in ('n1', 'n2', 'n3', 'n4')
+                    )
+
                     go('Eficácia dos treinamentos')
 
                     try:
                         panel = tab.locator('#inside .kp7-root')
                         panel.wait_for(state='visible')
-                        panel.locator(
-                            '#kp7-summary .kp7-empty'
-                        ).get_by_text(
-                            'Nenhum treinamento disponível neste recorte.',
-                            exact=False
+
+                        panel.locator('#kp7-company').select_option(
+                            company['id']
+                        )
+                        panel.locator('#kp7-course').select_option(
+                            course['id']
+                        )
+
+                        result = panel.locator('#kp7-summary')
+                        result.get_by_text(
+                            'Indicadores e evidências · Kirkpatrick',
+                            exact=True
                         ).wait_for(state='visible', timeout=15000)
+
+                        for label in (
+                            'N1 · Reação',
+                            'N1 · NPS',
+                            'N2 · Aprendizagem',
+                            'N3 · Aplicação',
+                            'Nível 4 — Resultados observados'
+                        ):
+                            result.get_by_text(
+                                label, exact=True
+                            ).wait_for(state='visible')
+
+                        assert panel.locator(
+                            '#kp7-company'
+                        ).input_value() == company['id']
+                        assert panel.locator(
+                            '#kp7-course'
+                        ).input_value() == course['id']
+
                     except Exception:
                         print('KIRKPATRICK - ERROS:', errors)
                         print('KIRKPATRICK - INTERFACE:',
                               tab.locator('#inside').inner_text())
                         raise
+
 
 
                     assert not errors, errors

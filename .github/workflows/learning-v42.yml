@@ -1,83 +1,217 @@
-name: Learning Academy - V42 consolidation
+
+name: Learning Academy - V42 Final Validation
+
 on:
   push:
-    branches: [homologacao-dna]
+    branches:
+      - v42-entrega
+      - homologacao-dna
+  pull_request:
+    branches:
+      - homologacao-dna
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: learning-v42-${{ github.ref }}
+  group: learning-validation-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
-  consolidate:
-    if: github.ref == 'refs/heads/homologacao-dna'
+  validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+
     env:
+      NODE_ENV: test
       LEARNING_MEDIA_MODE: sqlite
       LEARNING_BACKUP_DIRECTORY: ''
       LEARNING_NOTIFICATIONS_ENABLED: 'false'
-      NODE_ENV: test
+      PYTHONUNBUFFERED: '1'
+
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Checkout consolidated source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+
+      - name: Configure Node.js 24
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Initialize evidence
-        run: mkdir -p "$RUNNER_TEMP/v42-logs"
-      - name: Verify consolidation tools
-        run: |
-          set -o pipefail
-          node --test verify-v42-consolidar.mjs 2>&1 | tee "$RUNNER_TEMP/v42-logs/tool-tests.log"
-      - name: Materialize independent copies and generate lockfile
-        run: |
-          set -o pipefail
-          node v42-consolidar.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v42" 2>&1 | tee "$RUNNER_TEMP/v42-logs/consolidation.log"
-      - name: Baseline Docker build (original V41)
-        run: |
-          set -o pipefail
-          docker build --progress=plain -t learning-v42-baseline "$GITHUB_WORKSPACE" 2>&1 | tee "$RUNNER_TEMP/v42-logs/baseline.log"
-      - name: Candidate Docker build (without patch pipeline)
-        run: |
-          set -o pipefail
-          docker build --progress=plain -t learning-v42-candidate "$RUNNER_TEMP/v42/candidate" 2>&1 | tee "$RUNNER_TEMP/v42-logs/candidate.log"
-      - name: Install locked dependencies and audit
-        working-directory: ${{ runner.temp }}/v42/candidate
-        run: |
-          npm ci --ignore-scripts --omit=dev --no-audit --no-fund
-          npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/v42-logs/dependency-audit.json"
-      - uses: actions/setup-python@v5
+
+      - name: Configure Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install browser test environment
+
+      - name: Initialize evidence directory
+        run: mkdir -p "$RUNNER_TEMP/v42-final-logs"
+
+      - name: Verify approved candidate integrity
+        if: github.ref == 'refs/heads/v42-entrega' || github.head_ref == 'v42-entrega'
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+
+          root = pathlib.Path.cwd()
+
+          manifest_path = root / 'V42-MANIFESTO.json'
+
+          manifest_blob = subprocess.check_output(
+              ['git', 'hash-object', str(manifest_path)],
+              text=True
+          ).strip()
+
+          assert manifest_blob == '7428aa92e69a361d5f44e1fbad09750adcb72b14', (
+              'Manifesto V42 divergente'
+          )
+
+          manifest = json.loads(
+              manifest_path.read_text(encoding='utf-8')
+          )
+
+          assert manifest['checkout'] == (
+              '320007b83a68ac643006eac81fc6159364f20777'
+          )
+
+          assert manifest['changedFiles'] == 38
+          assert len(manifest['changes']) == 38
+
+          paths = set()
+
+          for entry in manifest['changes']:
+              path = (root / entry['path']).resolve()
+
+              assert path.is_relative_to(root)
+              assert path.is_file(), entry['path']
+              assert entry['path'] not in paths
+
+              paths.add(entry['path'])
+
+              digest = hashlib.sha256(
+                  path.read_bytes()
+              ).hexdigest()
+
+              assert digest == entry['after'], (
+                  'Hash divergente: ' + entry['path']
+              )
+
+              print('PASS SHA256:', entry['path'])
+
+          test_blob = subprocess.check_output(
+              ['git', 'hash-object', 'verify-browser-v13.py'],
+              text=True
+          ).strip()
+
+          assert test_blob == (
+              '105b55b270fb11c84bf8294dae53ed360293ab2c'
+          ), 'Teste E2E diferente da versao aprovada'
+
+          print('PASS: 38 arquivos e teste E2E verificados')
+          PY
+
+      - name: Validate consolidated architecture
+        run: |
+          set -euo pipefail
+
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+
+          const docker = fs.readFileSync('Dockerfile', 'utf8');
+          const pkg = JSON.parse(
+            fs.readFileSync('package.json', 'utf8')
+          );
+          const lock = JSON.parse(
+            fs.readFileSync('package-lock.json', 'utf8')
+          );
+
+          if (!docker.includes('RUN npm ci')) {
+            throw new Error('Dockerfile must use npm ci');
+          }
+
+          if (/pipeline-v39-1\.mjs|--install/.test(docker)) {
+            throw new Error('Legacy patch pipeline detected');
+          }
+
+          if (pkg.dependencies?.['@aws-sdk/client-s3'] !== '3.1174.0') {
+            throw new Error('Unexpected S3 dependency version');
+          }
+
+          if (lock.packages?.['node_modules/@aws-sdk/client-s3']?.version !== '3.1174.0') {
+            throw new Error('Lockfile dependency mismatch');
+          }
+
+          console.log('PASS: consolidated architecture');
+          JS
+
+      - name: Validate JavaScript syntax
+        run: |
+          set -euo pipefail
+          git ls-files -z '*.js' '*.mjs' |
+            xargs -0 -r -n 1 node --check
+
+      - name: Validate Python syntax
+        run: python -m py_compile verify-browser-v13.py
+
+      - name: Build consolidated Docker image
+        run: |
+          set -o pipefail
+          docker build \
+            --progress=plain \
+            -t learning-academy-v42-final \
+            . 2>&1 | tee "$RUNNER_TEMP/v42-final-logs/docker.log"
+
+      - name: Install locked dependencies
+        run: |
+          npm ci \
+            --ignore-scripts \
+            --omit=dev \
+            --no-audit \
+            --no-fund
+
+      - name: Audit production dependencies
+        run: |
+          npm audit \
+            --omit=dev \
+            --audit-level=high \
+            --json > "$RUNNER_TEMP/v42-final-logs/dependency-audit.json"
+
+      - name: Install Playwright
         run: |
           python -m pip install playwright==1.55.0
           python -m playwright install --with-deps chromium
-      - name: Run existing real-browser and isolated restore suite
-        working-directory: ${{ runner.temp }}/v42/candidate
+
+      - name: Run desktop mobile and recovery tests
         run: |
           set -o pipefail
-          python verify-browser-v13.py 2>&1 | tee "$RUNNER_TEMP/v42-logs/browser.log"
-      - name: Record passed gates
+          python verify-browser-v13.py 2>&1 |
+            tee "$RUNNER_TEMP/v42-final-logs/browser.log"
+
+      - name: Record validation results
         run: |
-          printf '%s\n' 'V42: ferramentas, materialização determinística, sintaxe, builds Docker V41 e candidato, auditoria npm (nível alto), E2E existente e restauração isolada aprovados nesta execução.' 'Não equivale a homologação V42 integral, pentest, auditoria de todo o código ou validação de todos os módulos.' "Commit de entrada: $GITHUB_SHA" > "$RUNNER_TEMP/v42/upload/V42-GATES.txt"
-      - name: Publish candidate files only after all gates pass
-        uses: actions/upload-artifact@v4
-        with:
-          name: Learning-Academy-V42-Candidato
-          path: ${{ runner.temp }}/v42/upload/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Publish evidence, including failures
+          printf '%s\n' \
+            'Learning Academy V42 - Final validation' \
+            'Consolidated architecture: PASS' \
+            'Docker build: PASS' \
+            'Dependency audit: PASS' \
+            'Desktop and mobile E2E: PASS' \
+            'Persistence and isolated restore: PASS' \
+            "Validated commit: $GITHUB_SHA" \
+            > "$RUNNER_TEMP/v42-final-logs/V42-FINAL-GATES.txt"
+
+      - name: Publish validation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Learning-Academy-V42-Evidencias
-          path: |
-            ${{ runner.temp }}/v42-logs/
-            ${{ runner.temp }}/v42/evidence/
+          name: Learning-Academy-V42-Final-Evidencias
+          path: ${{ runner.temp }}/v42-final-logs/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30

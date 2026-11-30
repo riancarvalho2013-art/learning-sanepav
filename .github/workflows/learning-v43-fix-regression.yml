@@ -1,0 +1,432 @@
+name: Learning Academy - V43 Fix Regression
+
+on:
+  push:
+    branches:
+      - v43-seguranca
+    paths:
+      - '.github/workflows/learning-v43-fix-regression.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-regression:
+    if: github.ref == 'refs/heads/v43-seguranca'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    env:
+      NODE_ENV: test
+      LEARNING_MEDIA_MODE: sqlite
+      LEARNING_BACKUP_DIRECTORY: ''
+      LEARNING_NOTIFICATIONS_ENABLED: 'false'
+      BREVO_API_KEY: ''
+      RESEND_API_KEY: ''
+      EMAIL_FROM: ''
+
+    steps:
+      - name: Checkout V43
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: v43-seguranca
+
+      - name: Configure Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Initialize evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/v43-fix"
+
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+
+      - name: Update legacy regression fixtures
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+
+          const branch=execFileSync(
+            'git',['branch','--show-current'],
+            {encoding:'utf8'}
+          ).trim();
+
+          assert.equal(branch,'v43-seguranca');
+
+          const changes=new Map();
+
+          function replace(file,before,after){
+
+            const source=changes.has(file)
+              ?changes.get(file)
+              :fs.readFileSync(file,'utf8');
+
+            const occurrences=source.split(before).length-1;
+
+            assert.equal(
+              occurrences,
+              1,
+              'Unexpected anchor: '+file
+            );
+
+            changes.set(
+              file,
+              source.replace(before,()=>after)
+            );
+          }
+
+          // 01 - Privacy
+
+          replace(
+            'verify-privacy.mjs',
+            "const l=(await good('login'",
+            `{
+              const snapshot=await BUCKET.get('system/state-v1');
+              const fixture=await snapshot.json();
+              const starter=fixture.courses.find(
+                c=>c.id===all.courses[0].id
+              );
+              assert.ok(starter);
+              starter.companyId=companyV391;
+              const saved=await BUCKET.put(
+                'system/state-v1',
+                JSON.stringify(fixture),
+                {onlyIf:{etagMatches:snapshot.etag}}
+              );
+              assert.ok(saved);
+            }
+          const l=(await good('login'`
+          );
+
+          // 02 - Learning
+
+          replace(
+            'verify-learning.mjs',
+            "assert.equal(legacy.status,'published');assert.equal(legacy.revision,0)",
+            `assert.equal(legacy.status,'published');assert.equal(legacy.revision,0)
+            {
+              const snapshot=await BUCKET.get('system/state-v1');
+              const fixture=await snapshot.json();
+              const starter=fixture.courses.find(
+                c=>c.id===legacy.id
+              );
+              assert.ok(starter);
+              starter.companyId=company;
+              const saved=await BUCKET.put(
+                'system/state-v1',
+                JSON.stringify(fixture),
+                {onlyIf:{etagMatches:snapshot.etag}}
+              );
+              assert.ok(saved);
+            }`
+          );
+
+          // 03 - Journeys
+
+          replace(
+            'verify-journeys.mjs',
+            "people:[people.first.id,'unauthorized-id']})).status,400)",
+            "people:[people.first.id,'unauthorized-id']})).status,403)"
+          );
+
+          replace(
+            'verify-journeys.mjs',
+            "legacyState.missions.push({id:legacyId,title:'Legacy journey',courses})",
+            "legacyState.missions.push({id:legacyId,companyId:company,title:'Legacy journey',courses})"
+          );
+
+          // 04 - Certificates
+
+          replace(
+            'verify-evolution.mjs',
+            "courses:[{id:courseId,title:",
+            "courses:[{id:courseId,companyId:A,title:"
+          );
+
+          replace(
+            'verify-evolution.mjs',
+            "{id:otherCourseId,title:",
+            "{id:otherCourseId,companyId:A,title:"
+          );
+
+          // 05 - SCORM V3
+
+          replace(
+            'verify-scorm-v3.mjs',
+            "const course={id:cid,type:",
+            `const company='11111111-1111-4111-8111-111111111111'
+          const organization={
+            companies:[
+              {id:company,name:'Empresa QA',active:1}
+            ],
+            assignments:new Map([
+              [person,{company_id:company}],
+              [other,{company_id:company}]
+            ]),
+            grants:[]
+          }
+          const course={id:cid,companyId:company,type:`
+          );
+
+          replace(
+            'verify-scorm-v3.mjs',
+            'json:async()=>JSON.parse(bytes.toString())',
+            `json:async()=>{
+              const parsed=JSON.parse(bytes.toString());
+              return key==='system/state-v1'
+                ?Object.assign(parsed,{organization})
+                :parsed;
+            }`
+          );
+
+          // 06 - Kirkpatrick
+
+          replace(
+            'verify-kirkpatrick-v7.mjs',
+            "{id:course,title:'Integração de Segurança'",
+            "{id:course,companyId:a,title:'Integração de Segurança'"
+          );
+
+          replace(
+            'verify-kirkpatrick-v7.mjs',
+            "{id:otherCourse,title:'Curso Teste'",
+            "{id:otherCourse,companyId:b,title:'Curso Teste'"
+          );
+
+          replace(
+            'verify-kirkpatrick-v7.mjs',
+            "recommendation:10,comment:''})).status,403)",
+            "recommendation:10,comment:''})).status,404)"
+          );
+
+          // 07 - Completion
+
+          replace(
+            'verify-completion-v11.mjs',
+            "({id:id(),title:'Curso QA '+i",
+            "({id:id(),companyId:A,title:'Curso QA '+i"
+          );
+
+          replace(
+            'verify-completion-v11.mjs',
+            "let state={users:people,",
+            `const foreignCourse={
+              id:id(),
+              companyId:B,
+              title:'Curso autorizado B',
+              type:'Leitura',
+              status:'published',
+              revision:1,
+              minutes:10,
+              track:'QA'
+            }
+          const foreignAuthorized={
+            id:id(),
+            person:foreign.id,
+            course:foreignCourse.id,
+            progress:0
+          }
+          let state={users:people,`
+          );
+
+          replace(
+            'verify-completion-v11.mjs',
+            "courses,enroll:[...enroll,foreignEnroll]",
+            "courses:[...courses,foreignCourse],enroll:[...enroll,foreignEnroll,foreignAuthorized]"
+          );
+
+          replace(
+            'verify-completion-v11.mjs',
+            "same((await call('/api/completion/v11/mine',foreign)).items.length,1)",
+            `same((await call('/api/completion/v11/mine',foreign)).items.length,1);
+            await progress(foreign,foreignEnroll,{progress:100},403);
+            same(row(foreignEnroll).progress,0);
+            await progress(foreign,foreignAuthorized,{progress:100});
+            same(row(foreignAuthorized).progress,100)`
+          );
+
+          // 08 and 09 - SCORM Linear and 2004
+
+          for(const file of [
+            'verify-scorm-linear-v12.mjs',
+            'verify-scorm-2004-v13.mjs'
+          ]){
+
+            replace(
+              file,
+              "const course={id:cid,title:",
+              "const course={id:cid,companyId:A,title:"
+            );
+          }
+
+          // 10 - Video
+
+          replace(
+            'verify-video-v25.mjs',
+            "id:id(),title:'Vídeo sequencial QA'",
+            "id:id(),companyId:company,title:'Vídeo sequencial QA'"
+          );
+
+          replace(
+            'verify-video-v25.mjs',
+            "id:id(),title:'Vídeo livre QA'",
+            "id:id(),companyId:company,title:'Vídeo livre QA'"
+          );
+
+          replace(
+            'verify-video-v25.mjs',
+            "organization:{assignments:new Map(",
+            "organization:{companies:[{id:company,name:'Empresa QA',active:1}],grants:[],assignments:new Map("
+          );
+
+          // Validate the complete change set before writing.
+
+          assert.equal(changes.size,10);
+
+          for(const [file,content] of changes){
+
+            fs.writeFileSync(file,content);
+
+            execFileSync(
+              process.execPath,
+              ['--check',file],
+              {stdio:'inherit'}
+            );
+
+            console.log('UPDATED:',file);
+          }
+
+          console.log('PASS: ten regression fixtures updated.');
+          JS
+
+      - name: Review exact changes
+        run: |
+          set -euo pipefail
+
+          git diff --check
+
+          git diff --stat
+
+          git diff > "$RUNNER_TEMP/v43-fix/changes.patch"
+
+          git diff --name-only | sort > "$RUNNER_TEMP/v43-fix/changed-files.txt"
+
+          cat "$RUNNER_TEMP/v43-fix/changed-files.txt"
+
+          test "$(wc -l < "$RUNNER_TEMP/v43-fix/changed-files.txt")" -eq 10
+
+          if grep -vE '^verify-(privacy|learning|journeys|evolution|scorm-v3|kirkpatrick-v7|completion-v11|scorm-linear-v12|scorm-2004-v13|video-v25)\.mjs$' "$RUNNER_TEMP/v43-fix/changed-files.txt"; then
+            echo "Unexpected file modification"
+            exit 1
+          fi
+
+      - name: Build application
+        run: node build.mjs
+
+      - name: Run corrected regression suites
+        run: |
+          set +e
+
+          FAILED=0
+          PASSED=0
+
+          for file in \
+            verify-privacy.mjs \
+            verify-learning.mjs \
+            verify-journeys.mjs \
+            verify-evolution.mjs \
+            verify-scorm-v3.mjs \
+            verify-kirkpatrick-v7.mjs \
+            verify-completion-v11.mjs \
+            verify-scorm-linear-v12.mjs \
+            verify-scorm-2004-v13.mjs \
+            verify-video-v25.mjs
+          do
+
+            echo "TEST: $file"
+
+            timeout --kill-after=10s 120s node "$file" \
+              > "$RUNNER_TEMP/v43-fix/$file.log" 2>&1
+
+            STATUS=$?
+
+            cat "$RUNNER_TEMP/v43-fix/$file.log"
+
+            if [ "$STATUS" -eq 0 ]; then
+
+              PASSED=$((PASSED+1))
+
+              echo "PASS: $file"
+
+            else
+
+              FAILED=$((FAILED+1))
+
+              echo "FAIL: $file"
+
+            fi
+
+          done
+
+          echo "PASSED: $PASSED"
+          echo "FAILED: $FAILED"
+
+          test "$PASSED" -eq 10 && test "$FAILED" -eq 0
+
+      - name: Preserve V43 security gates
+        run: |
+          set -euo pipefail
+
+          for file in \
+            verify-tenant-v43.mjs \
+            verify-media-v43.mjs \
+            verify-scorm-tenant-v43.mjs \
+            verify-certificates-tenant-v43.mjs
+          do
+
+            node "$file" 2>&1 |
+              tee "$RUNNER_TEMP/v43-fix/$file.log"
+
+          done
+
+      - name: Commit validated corrections
+        run: |
+          set -euo pipefail
+
+          test "$(git branch --show-current)" = "v43-seguranca"
+
+          git config user.name "github-actions[bot]"
+
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- \
+            verify-privacy.mjs \
+            verify-learning.mjs \
+            verify-journeys.mjs \
+            verify-evolution.mjs \
+            verify-scorm-v3.mjs \
+            verify-kirkpatrick-v7.mjs \
+            verify-completion-v11.mjs \
+            verify-scorm-linear-v12.mjs \
+            verify-scorm-2004-v13.mjs \
+            verify-video-v25.mjs
+
+          git commit -m "test V43 align legacy regression fixtures with tenant security"
+
+          git push origin HEAD:refs/heads/v43-seguranca
+
+      - name: Publish correction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Learning-Academy-V43-Regression-Fix
+          path: ${{ runner.temp }}/v43-fix/
+          if-no-files-found: warn
+          retention-days: 30

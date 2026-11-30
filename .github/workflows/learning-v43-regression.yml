@@ -162,6 +162,7 @@ jobs:
 
       - name: Run isolated regression suites
         run: |
+                    set +e
           set -uo pipefail
 
           EVIDENCE="$RUNNER_TEMP/v43-regression"

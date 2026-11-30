@@ -1157,35 +1157,117 @@ async function handle(req,env){
    return response({id:key});
  }
 
- if(req.method==='GET'&&/^\/cover\/(course|mission)\/[a-f0-9-]{36}$/.test(path)){
+ if(['GET','HEAD'].includes(req.method)&&/^\/cover\/(course|mission)\/[a-f0-9-]{36}$/.test(path)){
    const [,,kind,cid]=path.split('/');
-   const item=kind==='course'?state.courses.find(c=>c.id===cid):(state.missions||[]).find(m=>m.id===cid);
-   const enrolled=course=>state.enroll.some(e=>e.course===course&&e.person===u.id);
-   const admin=['Administrador','RH/DHO'].includes(u.role);
-   requireOk(item?.cover&&(admin||courseStatus(item)!=='draft'&&(kind==='course'?enrolled(cid):item.courses.every(enrolled))),'Capa indisponível.',404);
-   const obj=await env.BUCKET.get('files/'+item.cover.upload+'/'+item.cover.entry);
+   const item=kind==='course'
+     ?state.courses.find(c=>c.id===cid)
+     :(state.missions||[]).find(m=>m.id===cid);
+
+   const ownCompany=personCompany(state,u.id);
+
+   const enrolled=courseId=>{
+     const course=state.courses.find(c=>c.id===courseId);
+     return Boolean(
+       course&&
+       resourceMatchesCompany(state,course,ownCompany)&&
+       courseStatus(course)!=='draft'&&
+       state.enroll.some(e=>e.course===courseId&&e.person===u.id)
+     );
+   };
+
+   const managerAccess=canManageTenantResource(state,u,item);
+
+   const learnerAccess=Boolean(
+     item&&
+     resourceMatchesCompany(state,item,ownCompany)&&
+     (
+       kind==='course'
+         ?enrolled(cid)
+         :Array.isArray(item.courses)&&
+          item.courses.length>0&&
+          item.courses.every(enrolled)
+     )
+   );
+
+   requireOk(
+     item?.cover&&(managerAccess||learnerAccess),
+     'Capa indisponível.',
+     404
+   );
+
+   const obj=await env.BUCKET.get(
+     'files/'+item.cover.upload+'/'+item.cover.entry
+   );
+
    requireOk(obj,'Capa indisponível.',404);
-   return new Response(obj.body,{headers:{'content-type':media[item.cover.entry.split('.').pop()],'cache-control':'private, max-age=60','x-content-type-options':'nosniff'}});
+
+   return new Response(
+     req.method==='HEAD'?null:obj.body,
+     {
+       headers:{
+         'content-type':media[item.cover.entry.split('.').pop().toLowerCase()],
+         'cache-control':'private,no-store',
+         'x-content-type-options':'nosniff'
+       }
+     }
+   );
  }
 
  if(['GET','HEAD'].includes(req.method)&&path.startsWith('/content/')){
-   const [, ,cid,...parts]=path.split('/');
+   const [,,cid,...parts]=path.split('/');
    const name=parts.map(decodeURIComponent).join('/');
    const c=state.courses.find(x=>x.id===cid);
-   const e=state.enroll.find(e=>e.course===cid&&e.person===u.id);
-   requireOk(c&&c.upload&&filePath(name)&&(e&&courseStatus(c)!=='draft'||['Administrador','RH/DHO'].includes(u.role)),'Conteúdo indisponível.',403);
-   if(e)requireLearningAccess(state,e);
-   const obj=await env.BUCKET.get('files/'+c.upload+'/'+name);
+
+   requireOk(
+     c&&c.upload&&filePath(name),
+     'Conteúdo indisponível.',
+     403
+   );
+
+   const ownCompany=personCompany(state,u.id);
+
+   const e=state.enroll.find(
+     e=>e.course===cid&&e.person===u.id
+   );
+
+   const managerAccess=canManageTenantResource(state,u,c);
+
+   const learnerAccess=Boolean(
+     e&&
+     resourceMatchesCompany(state,c,ownCompany)&&
+     courseStatus(c)!=='draft'
+   );
+
+   requireOk(
+     managerAccess||learnerAccess,
+     'Conteúdo indisponível.',
+     403
+   );
+
+   if(learnerAccess){
+     requireLearningAccess(state,e);
+   }
+
+   const obj=await env.BUCKET.get(
+     'files/'+c.upload+'/'+name
+   );
+
    requireOk(obj,'Arquivo inexistente.',404);
+
    const mime=media[name.split('.').pop().toLowerCase()]||'application/octet-stream';
+
    const headers={
      'content-type':mime,
      'cache-control':'private,no-store',
      'x-content-type-options':'nosniff',
      'content-security-policy':"sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'none'; frame-src 'self'; form-action 'none'; base-uri 'none'"
    };
+
    if(mime==='text/html'&&c.type==='SCORM'&&name===c.entry){
      const key=url.searchParams.get('key')||'';
+
+     const enrollment=learnerAccess?e:undefined;
+
      const cm={
        'cmi.core.student_id':u.id,
        'cmi.core.student_name':u.name,
@@ -1193,20 +1275,35 @@ async function handle(req,env){
        'cmi.learner_name':u.name,
        'cmi.core.lesson_status':'not attempted',
        'cmi.completion_status':'unknown',
-       'cmi.core.entry':e?.cmi?'resume':'ab-initio',
-       'cmi.entry':e?.cmi?'resume':'ab-initio',
-       ...e?.cmi
+       'cmi.core.entry':enrollment?.cmi?'resume':'ab-initio',
+       'cmi.entry':enrollment?.cmi?'resume':'ab-initio',
+       ...enrollment?.cmi
      };
+
      const injection='<script>('+bridge.toString()+')('+JSON.stringify({key,cmi:cm}).replaceAll('<','\\u003c')+')</script>';
+
      let html=await obj.text();
-     html=html.replace(/^(\s*<!doctype[^>]*>)?/i,m=>(m||'')+injection);
-     return new Response(html,{headers});
+
+     html=html.replace(
+       /^(\s*<!doctype[^>]*>)?/i,
+       m=>(m||'')+injection
+     );
+
+     return new Response(
+       req.method==='HEAD'?null:html,
+       {headers}
+     );
    }
+
    if(c.type==='PDF'&&mime==='application/pdf'){
      delete headers['content-security-policy'];
      headers['content-disposition']='inline';
    }
-   if(['Apresentação','Documento'].includes(c.type))headers['content-disposition']='attachment';
+
+   if(['Apresentação','Documento'].includes(c.type)){
+     headers['content-disposition']='attachment';
+   }
+
    return fileResponse(req,obj.body,headers,mime);
  }
 

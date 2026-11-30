@@ -75,8 +75,27 @@ function canReadPrivateRecord(record,user){
  if(['Feedback','1:1'].includes(record.kind))return record.person===user.id||record.author===user.id
  return true
 }
+
 function view(s,u){
- const people=group(s,u),ids=new Set(people.map(p=>p.id)),admin=u.role===roles[0],enroll=s.enroll.filter(e=>ids.has(e.person))
+ const people=group(s,u)
+ const ids=new Set(people.map(p=>p.id))
+ const admin=u.role===roles[0]
+
+ const accessible=resource=>
+   canAccessTenantResource(s,u,resource)&&
+   (!s.requestCompany||resourceMatchesCompany(s,resource,s.requestCompany))
+
+ const coursesById=new Map(s.courses.map(c=>[c.id,c]))
+ const missionsById=new Map((s.missions||[]).map(m=>[m.id,m]))
+
+ const enroll=s.enroll.filter(e=>{
+   const course=coursesById.get(e.course)
+   return ids.has(e.person)&&accessible(course)&&
+     (course.companyId
+       ? resourceMatchesCompany(s,course,personCompany(s,e.person))
+       : admin&&!s.requestCompany)
+ })
+
  const pulses=(s.pulses||[]).filter(p=>admin||p.people.some(id=>ids.has(id))).map(p=>{
    const people=p.people.filter(id=>ids.has(id))
    const allowed=new Set(people)
@@ -85,11 +104,41 @@ function view(s,u){
      ? Math.round(responses.reduce((sum,item)=>sum+item.rating,0)/responses.length*10)/10 : undefined
    return {...p,people,responseCount:responses.length,averageRating:mean}
  })
- const mine = new Set(enroll.filter(e=>e.person===u.id).map(e=>e.course))
- const missionEnrollments=(s.missionEnrollments||[]).filter(item=>ids.has(item.person))
- const missions = (s.missions||[]).filter(m=>['Administrador','RH/DHO'].includes(u.role)||missionEnrollments.some(item=>item.person===u.id&&item.mission===m.id)||(m.sequential===undefined||m.legacyVisibility===true)&&m.courses.every(course=>mine.has(course)))
- const recent = Date.now()-30*86400000
- const platform = admin ? {
+
+ const mine=new Set(enroll.filter(e=>e.person===u.id).map(e=>e.course))
+
+ const missionEnrollments=(s.missionEnrollments||[]).filter(item=>{
+   const mission=missionsById.get(item.mission)
+   return ids.has(item.person)&&accessible(mission)&&
+     (mission.companyId
+       ? resourceMatchesCompany(s,mission,personCompany(s,item.person))
+       : admin&&!s.requestCompany)
+ })
+
+ const missions=(s.missions||[]).filter(m=>
+   accessible(m)&&
+   m.courses.every(cid=>accessible(coursesById.get(cid)))&&
+   (canManageTenantResource(s,u,m)||
+     missionEnrollments.some(item=>item.person===u.id&&item.mission===m.id)||
+     (m.sequential===undefined||m.legacyVisibility===true)&&m.courses.every(course=>mine.has(course)))
+ )
+
+ const courses=s.courses.filter(c=>
+   accessible(c)&&
+   (canManageTenantResource(s,u,c)||
+     courseStatus(c)!=='draft'&&enroll.some(e=>e.course===c.id))
+ ).map(({answer,history,...c})=>{
+   const blockedBy=missingPrerequisites(s,enroll.find(e=>e.course===c.id&&e.person===u.id))
+   const manager=canManageTenantResource(s,u,c)
+   if(blockedBy.length&&!manager){
+     for(const key of ['body','url','options','entry'])delete c[key]
+   }
+   return {...c,status:courseStatus(c),revision:courseRevision(c),blockedBy,...(manager?{history}:{})}
+ })
+
+ const recent=Date.now()-30*86400000
+
+ const platform=admin?{
    auditEvents:s.logs.length,
    privateFeedbackCount:s.records.filter(record=>record.kind==='Feedback').length,
    publicPraiseCount:s.records.filter(record=>record.kind==='Elogio').length,
@@ -100,18 +149,47 @@ function view(s,u){
    socialPosts:(s.socialPosts||[]).length,
    socialComments:(s.socialPosts||[]).reduce((count,post)=>count+post.comments.length,0),
    socialReactions:(s.socialPosts||[]).reduce((count,post)=>count+Object.keys(post.reactions).length,0)
- } : undefined
+ }:undefined
+
  const names=new Map(s.users.map(person=>[person.id,person.name]))
+
  const praise=s.records.filter(record=>record.kind==='Elogio'&&sameOrganization(s,u,record.person)&&sameOrganization(s,u,record.author)).map(record=>({
    id:record.id,title:record.title,note:record.note,updated:record.updated,
-   recipient:names.get(record.person)||'Colaborador',sender:names.get(record.author)||'Colaborador',
-   editable:record.author===u.id,recipientId:record.author===u.id?record.person:undefined
+   recipient:names.get(record.person)||'Colaborador',
+   sender:names.get(record.author)||'Colaborador',
+   editable:record.author===u.id,
+   recipientId:record.author===u.id?record.person:undefined
  }))
+
  const praiseRecipients=s.users.filter(person=>person.active&&sameOrganization(s,u,person.id)).map(person=>[person.id,person.name])
+
  const sentFeedback=s.records.filter(record=>record.kind==='Feedback'&&record.author===u.id&&record.person!==u.id&&sameOrganization(s,u,record.person))
    .map(record=>({...record,recipient:names.get(record.person)||'Colaborador'}))
- return {missions,missionEnrollments,platform,praise,praiseRecipients,sentFeedback,me:clean(u),theme:s.theme,people:people.map(clean),courses:s.courses.filter(c=>['Administrador','RH/DHO'].includes(u.role)||courseStatus(c)!=='draft'&&enroll.some(e=>e.course===c.id)).map(({answer,history,...c})=>{const blockedBy=missingPrerequisites(s,s.enroll.find(e=>e.course===c.id&&e.person===u.id));if(blockedBy.length&&!['Administrador','RH/DHO'].includes(u.role))for(const key of ['body','url','options','entry'])delete c[key];return {...c,status:courseStatus(c),revision:courseRevision(c),blockedBy,...(['Administrador','RH/DHO'].includes(u.role)?{history}: {})}}),enroll:enroll.map(({cmi,...e})=>e),records:s.records.filter(r=>(u.role==='Diretoria'||u.role==='Administrador')&&r.person!==u.id?false:['Feedback','Pulse'].includes(r.kind)?r.person===u.id:r.kind!=='Elogio'&&ids.has(r.person)&&canReadPrivateRecord(r,u)),pulses,logs:admin?s.logs.filter(row=>row.event!=='Registro de Pulse atualizado').slice(0,200):[]}
+
+ return {
+   missions,
+   missionEnrollments,
+   platform,
+   praise,
+   praiseRecipients,
+   sentFeedback,
+   me:clean(u),
+   theme:s.theme,
+   people:people.map(clean),
+   courses,
+   enroll:enroll.map(({cmi,...e})=>e),
+   records:s.records.filter(r=>
+     (u.role==='Diretoria'||u.role==='Administrador')&&r.person!==u.id
+       ?false
+       :['Feedback','Pulse'].includes(r.kind)
+         ?r.person===u.id
+         :r.kind!=='Elogio'&&ids.has(r.person)&&canReadPrivateRecord(r,u)
+   ),
+   pulses,
+   logs:admin?s.logs.filter(row=>row.event!=='Registro de Pulse atualizado').slice(0,200):[]
+ }
 }
+
 function starter(s,u){const c={id:id(),title:'Boas-vindas à Sanepav',type:'Leitura',track:'DNA do Desenvolvimento',body:'Sua integração começa com as pessoas. Conheça seu padrinho, converse com sua liderança e identifique os canais de apoio de Departamento Pessoal, DHO, SST e TI.\n\nNa primeira conversa com seu gestor, alinhe as prioridades da semana e registre uma ação no seu PDI.',minutes:5};s.courses.push(c);s.enroll.push({id:id(),person:u.id,course:c.id,progress:0})}
 const response=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store',...headers}})
 function assertAdmin(u){requireOk(u.role===roles[0],'Acesso restrito à administração.',403)}
@@ -286,7 +364,7 @@ function update(s,u,op,b){
    Object.assign(mission,{title:str(b.title,150),description:str(b.description,800),courses:b.courses,sequential,revision:(mission.revision||0)+1,updated:iso(),cover:takeCover(s,u,b.cover)||mission.cover})
    if(!b.id)missions.push(mission)
  }
- else if(op==='missionAssign'){
+   else if(op==='missionAssign'){    assertLearning(u)     const mission=requireTenantManagement(      s,u,(s.missions||[]).find(m=>m.id===b.id)    )     const recipients=Array.isArray(b.people)?b.people:[b.person]     const allowed=new Set(      group(s,u).filter(person=>person.active).map(person=>person.id)    )     requireOk(      recipients.length>0&&      recipients.length<=200&&      new Set(recipients).size===recipients.length&&      recipients.every(person=>allowed.has(person)),      'Selecione pessoas ativas no seu escopo.',      403    )     for(const person of recipients){      requireTenantRecipient(s,mission,person)    }     const courses=mission.courses.map(      cid=>s.courses.find(c=>c.id===cid)    )     requireSameTenantResources(s,mission.companyId,courses)     for(const course of courses){      requirePublished(course)    }     const due=b.date||''     requireOk(!due||validDate(due),'Informe um prazo válido para a trilha.')     for(const person of recipients){      const assignments=s.missionEnrollments??=[]       if(assignments.some(item=>item.mission===mission.id&&item.person===person))continue       mission.courses.forEach((course,index)=>{        if(!s.enroll.some(e=>e.course===course&&e.person===person)){          s.enroll.push({            id:id(),            person,            course,            progress:0,            due,            originMission:mission.id,            prerequisites:mission.sequential?mission.courses.slice(0,index):[]          })        }      })       assignments.push({        id:id(),        mission:mission.id,        person,        due,        assigned:iso(),        author:u.id      })       if(person!==u.id){        notify(s,person,'Missões','Nova trilha atribuída',mission.title,{          target:mission.id,          due        })      }    }  }   else if(op==='assign'){    requireOk(manager,'Permissão insuficiente.',403)    member(s,u,b.person)     const course=s.courses.find(c=>c.id===b.course)     requireOk(      canAccessTenantResource(s,u,course),      'Curso fora do seu escopo empresarial.',      403    )     requireTenantRecipient(s,course,b.person)     requireOk(      s.users.some(person=>person.id===b.person&&person.active),      'Colaborador indisponível.',      403    )     requireOk(      admin||      u.role==='RH/DHO'||      s.enroll.some(e=>        e.course===b.course&&        group(s,u).some(p=>p.id===e.person)      ),      'Curso indisponível.',      403    )     requirePublished(course)     requireOk(      !s.enroll.some(e=>e.course===b.course&&e.person===b.person),      'Matrícula já existe.',      409    )     const due=b.date||''     requireOk(!due||validDate(due),'Informe um prazo válido para o curso.')     s.enroll.push({      id:id(),      person:b.person,      course:b.course,      progress:0,      due    })     if(b.person!==u.id){      notify(s,b.person,'Catálogo LMS','Novo curso atribuído',course.title,{        target:b.course,        due      })    }  }{
    assertLearning(u)
    const mission=(s.missions||[]).find(m=>m.id===b.id)
    const recipients=Array.isArray(b.people)?b.people:[b.person]

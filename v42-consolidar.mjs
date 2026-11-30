@@ -10,7 +10,7 @@ export const STAGES=['pipeline-v39-1.mjs','people-analytics-v40.mjs','topbar-v40
 const oldInstall='RUN '+STAGES.map((p,i)=>'node '+p+(i?' --install':'')).join(' && ');
 const oldNpm='RUN npm install --no-save --package-lock=false --ignore-scripts --omit=dev --no-audit --no-fund @aws-sdk/client-s3@3.1174.0';
 const newNpm='RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund';
-const allowed=new Set(['v42-consolidar.mjs','verify-v42-consolidar.mjs','.github/workflows/learning-v42.yml','V42-INSTRUCOES.md']);
+const allowed=new Set(['v42-consolidar.mjs','verify-v42-consolidar.mjs','.github/workflows/learning-v42.yml','V42-INSTRUCOES.md','verify-browser-v13.py']);
 const fail=(ok,msg)=>{if(!ok)throw Error(msg)};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export function swapOnce(s,a,b){fail(s.split(a).length===2,'Estrutura V41 diferente da referência: '+a.slice(0,100));return s.replace(a,()=>b);}

@@ -1,3 +1,7 @@
+/* V41 ingress hardening */
+import {uploadPolicyV41,checkUploadLengthV41,createUploadGateV41,createSecurityMonitorV41} from './security-v41.mjs'
+import {createAuthRateV391} from './estabilidade-v39-1.mjs'
+import {handleMailV35} from './notificacoes-v35.mjs'
 import http from 'node:http'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
@@ -75,6 +79,8 @@ const listenPort=Number(devMode?process.argv[portArgument+1]:(process.env.PORT||
 const protocol=devMode?'http:':'https:'
 const allowedHosts=parseAllowedHosts(process.env.LEARNING_ALLOWED_HOSTS||'')
 const authGate=createAuthGate()
+const authRateV391=createAuthRateV391()
+const uploadGateV41=createUploadGateV41(),monitorV41=createSecurityMonitorV41()
 const configuredCode = process.env.SETUP_KEY
 const validSetupKey = /^[A-Za-z0-9_-]{32,128}$/
 const digest = value => createHash('sha256').update(value).digest()
@@ -94,6 +100,7 @@ const cookieFlags = '; Path=/; Secure; HttpOnly; SameSite=Strict'
 // Explicit ownership of HTTP routes; fallback is only for the legacy platform.
 const context={BUCKET,DOMAIN}
 const routeRequest=createRouteRegistry([
+ {prefix:'/api/mail/v35/',handler:request=>handleMailV35(request,context)},
  {exact:'/api/first-access/invite',handler:request=>request.method==='POST'?DOMAIN.recovery(request,request.headers.get('oai-authenticated-user-id')||''):new Response(JSON.stringify({error:'Método não permitido.'}),{status:405,headers:{'content-type':'application/json','cache-control':'no-store'}})},
  {exact:'/api/progress',handler:request=>handleCompletionV11(request,context)},
  {prefix:'/api/completion/v11/',handler:request=>handleCompletionV11(request,context)},
@@ -115,10 +122,12 @@ const setupPage = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><titl
 const server=http.createServer({headersTimeout:15000,requestTimeout:300000,keepAliveTimeout:5000,maxHeaderSize:16384},async (req,res) => {
   const requestId=randomUUID()
   const requestAt=Date.now()
-  let gate
+  let gate,uploadPermitV41
   res.setHeader('X-Request-ID',requestId)
   for(const [name,value] of Object.entries(securityHeaders(protocol)))res.setHeader(name,value)
   res.on('finish',()=>{
+    // Only fixed categories are emitted; no raw request content.
+    const monitoredPathV41=String(req.url||'').split('?')[0];monitorV41(monitoredPathV41,res.statusCode)
     const durationMs=Date.now()-requestAt
     if(process.env.LEARNING_LOG_REQUESTS==='true'||res.statusCode>=500||[401,403,421,429].includes(res.statusCode)){
       console.info(JSON.stringify({type:'http_access',at:new Date().toISOString(),requestId,method:req.method,
@@ -130,7 +139,7 @@ const server=http.createServer({headersTimeout:15000,requestTimeout:300000,keepA
     if(inspection.status){res.writeHead(inspection.status,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify({error:inspection.error,requestId}))}
     const url=inspection.url
     if(url.pathname.startsWith('/api/'))res.setHeader('Cache-Control','private,no-store')
-    gate=authGate.enter(url.pathname,req.method)
+    gate=authRateV391(url.pathname,req.method)?authGate.enter(url.pathname,req.method):null
     if(!gate){res.writeHead(429,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store','Retry-After':'60'});return res.end(JSON.stringify({error:'Muitas solicitações. Tente novamente mais tarde.',requestId}))}
     if(url.pathname==='/healthz'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});return res.end('{"ok":true}')}
     if(url.pathname==='/readyz'&&req.method==='GET'){
@@ -143,6 +152,13 @@ const server=http.createServer({headersTimeout:15000,requestTimeout:300000,keepA
         res.writeHead(503,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store'})
         return res.end('{"ok":false,"checks":{"sqlite":"unavailable"}}')
       }
+    }
+    const uploadPolicy=uploadPolicyV41(url,req.method)
+    if(uploadPolicy){
+      const invalidLength=checkUploadLengthV41(uploadPolicy,req.headers['content-length'])
+      if(invalidLength){res.writeHead(invalidLength,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify({error:'Tamanho do arquivo inválido ou acima do limite.',requestId}))}
+      uploadPermitV41=uploadGateV41(uploadPolicy)
+      if(!uploadPermitV41){res.writeHead(429,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store','Retry-After':'10'});return res.end(JSON.stringify({error:'Muitos envios simultâneos. Tente novamente.',requestId}))}
     }
     if (url.pathname === '/ativar') {
       res.setHeader('Cache-Control','no-store')
@@ -204,6 +220,7 @@ const server=http.createServer({headersTimeout:15000,requestTimeout:300000,keepA
     if(res.headersSent){res.destroy();return}
     res.writeHead(500,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store'})
     res.end(JSON.stringify({error:'Falha interna inesperada.',requestId}))
-  } finally {gate?.release()}
+  } finally {uploadPermitV41?.release();gate?.release()}
 })
+server.once('listening',()=>{import('./notificacoes-v31.mjs').then(m=>m.start()).catch(()=>console.warn('Learning V31: falha ao iniciar notificações.'))})
 server.listen(listenPort,devMode?'127.0.0.1':'0.0.0.0')

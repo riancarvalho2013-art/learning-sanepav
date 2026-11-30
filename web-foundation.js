@@ -143,7 +143,7 @@ function userForm(id){
   sel('Acesso','active',[['1','Ativo'],['0','Bloqueado']],person.active===false?'0':'1')+'</div></fieldset>'+
   organizationFields(person)+sel('Liderança imediata','manager',[['','Sem liderança']],person.manager)+
   fld(id?'Nova senha (opcional)':'Senha provisória (opcional)','password','','password','minlength="12" maxlength="150" autocomplete="new-password"')+
-  (!id?'<p class="form-hint">Ao criar o acesso, a plataforma enviará automaticamente um convite para o e-mail corporativo. A pessoa definirá a própria senha no primeiro acesso.</p>':'')+
+  (!id?'<label class="check-row"><input type="checkbox" name="notifyEmail" value="1"> Enviar e-mail para notificar a criação da conta</label><p class="form-hint">Se selecionado, enviaremos um convite de primeiro acesso ao e-mail cadastrado. A pessoa definirá a própria senha pelo link.</p>':'')+
   (!organizationData.companies.length?'<p class="notice">Cadastre uma empresa em Estrutura organizacional antes de criar ou alterar o vínculo.</p>':''),
   async body=>{
    const organization={company_id:body.company_id,unit_id:body.unit_id,department_id:body.department_id,position:body.position,
@@ -152,13 +152,13 @@ function userForm(id){
    await api('user',{id,name:body.name,email:body.email,role:body.role,active:body.active==='1',manager:body.manager,
     password:body.password,area:department?.name||existing.area||'',organization})
    if(id===d.me.id&&body.password){modal.close();await start()}
-   if(!id){
+   if(!id&&body.notifyEmail==='1'){
     const current=await api('v2/organization'),created=current.people.find(item=>item.email?.toLowerCase()===body.email.trim().toLowerCase())
     if(!created)return {message:'Acesso criado. Atualize a lista para enviar o convite.'}
     try{const invitation=await api('first-access/invite',{personId:created.id,requestId:crypto.randomUUID()});return {message:'Acesso criado. '+invitation.message}}
     catch(error){return {message:'Acesso criado; convite pendente: '+error.message}}
    }
-   return {message:'Cadastro e vínculo atualizados.'}
+   return {message:id?'Cadastro e vínculo atualizados.':'Acesso criado. Nenhum convite enviado.'}
   },id?'Salvar cadastro e empresa':'Criar usuário')
  bindOrganizationFields(editor,person)
 }
@@ -179,12 +179,14 @@ document.addEventListener('click',async event=>{
  if(!control)return
  const {act,id}=control.dataset
  try{
+  if(act==='changeOwnPassword'){const access=await api('access');if(!access.me?.email)throw Error('Entre novamente para continuar.');showRecoveryRequest(access.recoveryConfigured,access.me.email)}
   if(act==='analyticsCompany'){organizationCompany=id;person='';await refresh()}
   if(act==='searchCourse'){const enrollment=d.enroll.find(item=>item.course===id&&item.person===d.me.id);if(enrollment)learn(enrollment.id);else {page='Catálogo LMS';search=d.courses.find(item=>item.id===id)?.title||'';draw()}}
   if(act==='searchRecord'){const item=d.records.find(record=>record.id===id);if(item)await openDirect(item.kind,id)}
   if(act==='organizationEntity')organizationEntity(id)
   if(act==='organizationAssignment')organizationAssignment(id)
   if(act==='organizationAccess')organizationAccess(id)
+  if(act==='deleteAccountV41A')deleteAccountFormV41A(id)
   if(act==='professionalProfile'){
    $('modalBody').innerHTML='<div class="heading"><h2>Perfil profissional</h2>'+btn('Fechar','close')+'</div>'+profileContent(id)
    if(!modal.open)modal.showModal()
@@ -202,19 +204,20 @@ document.addEventListener('click',async event=>{
  }catch(error){toast(error.message)}
 })
 
-function showRecoveryRequest(available){
+function showRecoveryRequest(available,ownEmail=null){
  modal.classList.add('academy-auth-recovery')
  modal.addEventListener('close',()=>modal.classList.remove('academy-auth-recovery'),{once:true})
  $('modalBody').innerHTML='<div class="academy-recovery-close">'+btn('Fechar','close')+'</div><div class="academy-auth">'+academyAuth.recovery(available)+'</div>'
  if(!modal.open)modal.showModal()
  if(!available)return
+ if(ownEmail){const input=$('recoverForm').elements.email;input.value=ownEmail;input.readOnly=true;const heading=$('modalBody').querySelector('h2');if(heading)heading.textContent='Alterar minha senha'}
  $('recoverForm').onsubmit=async event=>{
   event.preventDefault()
   const editor=event.target,button=editor.querySelector('[type=submit]')
   if(button.disabled)return
   academyAuth.busy(editor,true)
   try{
-   const result=await api('request-password-reset',{email:editor.elements.email.value})
+   const result=await api('request-password-reset',{email:ownEmail||editor.elements.email.value})
    $('recoveryStatus').textContent=result.message
   }catch(error){editor.querySelector('.err').textContent=error.message;academyAuth.busy(editor,false)}
  }
@@ -297,10 +300,23 @@ function peopleDirectory(){
  return heading('Pessoas',btn('Criar usuário','user','','primary'))+'<p class="directory-intro">Gerencie os acessos e a estrutura profissional. Empresa, unidade e liderança conectam cada pessoa à sua jornada.</p>'+
   '<div class="stats">'+[['Pessoas no contexto',scope.length,''],['Acessos ativos',scope.filter(p=>p.active).length,'active'],['Sem empresa',scope.filter(p=>!p.company_id).length,'unassigned']].map(([label,value,status])=>'<button class="stat" data-act="directoryStatus" data-id="'+status+'"><span>'+label+'</span><b>'+value+'</b></button>').join('')+'</div>'+
   '<section class="card directory-panel"><div class="filters"><input id="query" type="search" aria-label="Pesquisar pessoas" placeholder="Buscar nome, e-mail, cargo ou empresa" value="'+esc(search)+'"><label>Situação<select id="directoryStatus">'+opt([['','Todas'],['active','Ativos'],['blocked','Bloqueados'],['unassigned','Sem empresa']],directoryStatus)+'</select></label></div>'+
-  '<div class="table-scroll"><table class="organization-table"><caption>'+rows.length+' pessoa(s) encontradas</caption><thead><tr><th scope="col">Pessoa</th><th scope="col">Empresa e unidade</th><th scope="col">Perfil e acesso</th><th scope="col">Liderança</th><th scope="col">Ações</th></tr></thead><tbody>'+rows.map(person=>'<tr><td><div class="directory-person"><span class="person-monogram" aria-hidden="true">'+esc(person.name.split(' ').map(word=>word[0]).slice(0,2).join(''))+'</span><div><b>'+esc(person.name)+'</b><br><small>'+esc(person.email)+'</small><br><small>'+esc(person.position||'Cargo não informado')+'</small></div></div></td><td>'+esc(organizationName(organizationData.companies,person.company_id))+'<br><small>'+esc(organizationName(organizationData.units,person.unit_id))+'</small></td><td>'+tag(person.role)+'<br><small>'+(person.active?'Ativo':'Bloqueado')+'</small></td><td>'+esc(organizationData.people.find(item=>item.id===person.manager)?.name||'Sem liderança')+'</td><td><div class="actions">'+btn('Ver perfil','professionalProfile',person.id,'smallBtn')+btn('Editar','user',person.id,'smallBtn')+'</div></td></tr>').join('')+'</tbody></table></div>'+(!rows.length?empty('Nenhuma pessoa encontrada para este filtro.'):'')+'</section>'
+  '<div class="table-scroll"><table class="organization-table"><caption>'+rows.length+' pessoa(s) encontradas</caption><thead><tr><th scope="col">Pessoa</th><th scope="col">Empresa e unidade</th><th scope="col">Perfil e acesso</th><th scope="col">Liderança</th><th scope="col">Ações</th></tr></thead><tbody>'+rows.map(person=>'<tr><td><div class="directory-person"><span class="person-monogram" aria-hidden="true">'+esc(person.name.split(' ').map(word=>word[0]).slice(0,2).join(''))+'</span><div><b>'+esc(person.name)+'</b><br><small>'+esc(person.email)+'</small><br><small>'+esc(person.position||'Cargo não informado')+'</small></div></div></td><td>'+esc(organizationName(organizationData.companies,person.company_id))+'<br><small>'+esc(organizationName(organizationData.units,person.unit_id))+'</small></td><td>'+tag(person.role)+'<br><small>'+(person.active?'Ativo':'Bloqueado')+'</small></td><td>'+esc(organizationData.people.find(item=>item.id===person.manager)?.name||'Sem liderança')+'</td><td><div class="actions">'+btn('Ver perfil','professionalProfile',person.id,'smallBtn')+btn('Editar','user',person.id,'smallBtn')+(admin()&&person.id!==d.me.id?btn('Excluir definitivamente','deleteAccountV41A',person.id,'smallBtn la41-delete-account'):'')+'</div></td></tr>').join('')+'</tbody></table></div>'+(!rows.length?empty('Nenhuma pessoa encontrada para este filtro.'):'')+'</section>'
 }
 document.addEventListener('click',event=>{
  const button=event.target.closest('[data-act="directoryStatus"]')
  if(!button||!admin())return
  directoryStatus=button.dataset.id;body()
 })
+
+/* V41-A account deletion */
+function deleteAccountFormV41A(id){
+ if(!admin()||id===d.me.id)return;
+ const target=organizationData.people.find(p=>p.id===id);if(!target)return;
+ if(target.active){toast('Bloqueie a conta em Editar antes de excluí-la definitivamente.');return;}
+ form('Excluir usuário definitivamente',
+ '<p class="notice"><strong>Atenção:</strong> esta ação não poderá ser desfeita. A conta e os acessos serão removidos. Se houver registros vinculados, a exclusão será recusada. Auditoria e backups são preservados.</p><p><strong>'+esc(target.name)+'</strong><br>'+esc(target.email)+'</p>'+
+ '<label>Confirme o e-mail da pessoa<input name="email" type="email" required autocomplete="off"></label>'+
+ '<label>Digite EXCLUIR<input name="confirmation" required autocomplete="off" pattern="EXCLUIR"></label>'+
+ '<label>Sua senha de administrador<input name="password" type="password" required minlength="12" maxlength="150" autocomplete="current-password"></label>',
+ body=>api('admin/delete-account',{id,email:body.email,confirmation:body.confirmation,password:body.password}),'Excluir definitivamente');
+}

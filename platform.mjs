@@ -1,3 +1,8 @@
+/* V41 upload and session hardening */
+import {validUploadV41,securityIdentityChangedV41} from './security-v41.mjs'
+import {pruneLoginFailuresV391,sameActiveTenantV391} from './estabilidade-v39-1.mjs'
+import {readObjectV39} from './refinamento-v39.mjs'
+import {removeIntranetPost,removeIntranetComment,moderationRequested} from './intranet-moderacao-v36.mjs'
 import {hashPassword,verifyPassword} from './credentials.mjs'
 import {recoveryConfigured} from './recovery.mjs'
 import {ASSETS} from './assets.mjs'
@@ -37,7 +42,7 @@ function organizationGroup(s,u){
   return s.users.filter(person=>person.id===u.id||allowed.has(assignments.get(person.id)?.company_id))
  }
  const ids=new Set([u.id])
- if(u.role==='Líder')for(let i=0;i<s.users.length;i++){
+ if(u.role==='Líder'&&own?.company_id&&activeCompanies.has(own.company_id))for(let i=0;i<s.users.length;i++){
   const previous=ids.size
   for(const person of s.users){
    const company=assignments.get(person.id)?.company_id||null
@@ -59,7 +64,7 @@ function sameOrganization(state,user,personId){
  if(!organization)return false
  const own=organization.assignments.get(user.id)?.company_id||null
  const target=organization.assignments.get(personId)?.company_id||null
- if(own===target)return !own||organization.companies.some(company=>company.id===own)
+ if(own===target)return sameActiveTenantV391(own,target,organization.companies)
  return ['RH/DHO','Diretoria'].includes(user.role)&&organization.companies.some(company=>company.id===target)&&organization.grants.some(grant=>grant.person_id===user.id&&grant.company_id===target)
 }
 function assertLearning(user){requireOk(['Administrador','RH/DHO'].includes(user.role),'Acesso restrito à gestão de aprendizagem.',403)}
@@ -224,8 +229,9 @@ function update(s,u,op,b){
  else if(op==='user'){assertAdmin(u);let p=s.users.find(x=>x.id===b.id);requireOk(!b.id||p,'Usuário inexistente.');const email=str(b.email).toLowerCase();requireOk(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&str(b.name)&&roles.includes(b.role),'Confira nome, e-mail e perfil.');requireOk(!s.users.some(x=>x!==p&&x.email===email),'E-mail já cadastrado.',409)
  const mgr=s.users.find(x=>x.id===b.manager);requireOk(!b.manager||mgr&&mgr.active&&mgr.role!==roles[2],'Liderança inválida.');let parent=mgr;while(parent){requireOk(parent!==p,'A hierarquia não pode formar um ciclo.');parent=s.users.find(x=>x.id===parent.manager)}
  requireOk(!p||p.id!==u.id||(b.active&&b.role===roles[0]),'Preserve seu acesso administrativo.');requireOk(!p||!s.users.some(x=>x.manager===p.id)||(b.active&&b.role!==roles[2]),'Reatribua os subordinados antes desta alteração.')
+ const revokeIdentityV41=securityIdentityChangedV41(p,b,email)
  if(!p){requireOk(b.secret,'Informe a senha inicial.');p={id:id()};s.users.push(p)}Object.assign(p,{name:str(b.name,90),role:b.role,email,active:!!b.active,manager:b.manager||'',area:str(b.area,80)},b.secret||{})
- if(b.secret||!p.active)s.sessions=s.sessions.filter(x=>x.person!==p.id)
+ if(b.secret||!p.active||revokeIdentityV41)s.sessions=s.sessions.filter(x=>x.person!==p.id)
  if(Object.hasOwn(b,'organization')){
   requireOk(b.organization&&typeof b.organization==='object'&&!Array.isArray(b.organization),'Confira o vínculo profissional.')
   Object.defineProperty(s,'pendingOrganizationAssignment',{value:{actorId:u.id,body:{...b.organization,person_id:p.id}}})
@@ -376,8 +382,9 @@ const socialId=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 function socialProfile(person){
   return {id:person.id,name:person.name,avatar:person.avatar?.id||''}
 }
-function socialFeed(state,user,cursor,postId){
-  const posts=(state.socialPosts||[]).filter(post=>sameOrganization(state,user,post.author))
+function socialFeed(state,user,cursor,postId,moderation=false){
+  const all=moderationRequested(user,moderation);
+  const posts=(state.socialPosts||[]).filter(post=>all||sameOrganization(state,user,post.author))
   const start=cursor?posts.findIndex(post=>post.id===cursor)+1:0
   const batch=postId?posts.filter(post=>post.id===postId):posts.slice(start,start+20)
   const people=new Map(state.users.map(person=>[person.id,socialProfile(person)]))
@@ -388,7 +395,7 @@ function socialFeed(state,user,cursor,postId){
     return {id:post.id,owner:profile(post.author),text:post.text,at:post.at,edited:post.edited,
       media:post.media?{id:post.media.id,type:post.media.type}:null,
       comments:post.comments.map(comment=>({id:comment.id,owner:profile(comment.author),text:comment.text,at:comment.at})),
-      reaction:post.reactions[user.id]||'',reactions:counts,canEdit:post.author===user.id}
+      reaction:post.reactions[user.id]||'',reactions:counts,canEdit:post.author===user.id,canDelete:user.role==='Administrador',canInteract:sameOrganization(state,user,post.author)}
   })
   return {items,next:!postId&&start+batch.length<posts.length?batch.at(-1)?.id:null}
 }
@@ -407,6 +414,8 @@ function socialUpdate(state,user,operation,body){
     user.avatar=takeSocialMedia(state,user,body.upload,true)
     return
   }
+  if(operation==='socialDelete')return removeIntranetPost(state,user,body.id,audit)
+  if(operation==='socialCommentDelete')return removeIntranetComment(state,user,body.id,body.commentId,audit)
   const posts=state.socialPosts??=[]
   if(operation==='socialPost'){
     const text=str(body.text,3000)
@@ -429,8 +438,12 @@ function socialUpdate(state,user,operation,body){
     const text=str(body.text,800)
     requireOk(text,'Escreva um comentário.')
     requireOk(post.comments.length<200,'Esta publicação já atingiu o limite de comentários.',409)
-    post.comments.push({id:id(),author:user.id,text,at:iso()})
-    if(post.author!==user.id)notify(state,post.author,'Intranet','Novo comentário na sua publicação',user.name,{target:post.id})
+    const comment={id:id(),author:user.id,text,at:iso()}
+    post.comments.push(comment)
+    if(post.author!==user.id){
+      notify(state,post.author,'Intranet','Novo comentário na sua publicação',user.name,{target:post.id})
+      state.notifications[post.author][0].commentId=comment.id
+    }
     return
   }
   requireOk(socialReactions.includes(body.reaction),'Escolha uma reação.')
@@ -496,7 +509,8 @@ async function socialFile(req,env,state,path,user){
   const item=kind==='avatar'?state.users.find(person=>person.id===itemId)?.avatar:
     (state.socialPosts||[]).find(post=>post.id===itemId)?.media
   const owner=kind==='avatar'?itemId:(state.socialPosts||[]).find(post=>post.id===itemId)?.author
-  requireOk(item&&sameOrganization(state,user,owner),'Mídia indisponível.',404)
+  const moderation=kind==='post'&&new URL(req.url).searchParams.get('moderation')==='1'&&moderationRequested(user,true)
+  requireOk(item&&(moderation||sameOrganization(state,user,owner)),'Mídia indisponível.',404)
   if(item.storage==='parts-v24')return videoResponse(req,env.BUCKET,item,{'content-type':item.type,'cache-control':'private,max-age=60','x-content-type-options':'nosniff'})
   const stored=await env.BUCKET.get('social/'+item.id)
   requireOk(stored,'Mídia indisponível.',404)
@@ -638,28 +652,30 @@ async function handle(req,env){
  if(req.method==='POST')requireOk(req.headers.get('origin')===origin,'Origem inválida.',403)
  if(req.method==='POST'&&['/api/request-password-reset','/api/reset-password'].includes(path))return env.DOMAIN.recovery(req,identity)
  if(path==='/api/login'&&req.method==='POST'){
- const b=await req.json(),email=str(b.email).toLowerCase(),token=id()+id(),tokenHash=await hash(token),key=await hash(identity+'|'+(req.headers.get('cf-connecting-ip')||'')+'|'+email);const result=await change(env,async s=>{
- const f=s.fails[key];requireOk(!f||f.since<Date.now()-900000||f.n<8,'Muitas tentativas. Aguarde 15 minutos.',429)
+ const b=await readObjectV39(req),email=str(b.email).toLowerCase(),token=id()+id(),tokenHash=await hash(token),key=await hash(identity+'|'+(req.headers.get('cf-connecting-ip')||'')+'|'+email);const result=await change(env,async s=>{
+ pruneLoginFailuresV391(s.fails,Date.now(),key);const f=s.fails[key];requireOk(!f||f.since<Date.now()-900000||f.n<8,'Muitas tentativas. Aguarde 15 minutos.',429)
  let u=s.users.find(p=>p.email===email);if(!s.users.length){requireOk(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&str(b.name),'Informe nome e e-mail.');u={id:id(),email,name:str(b.name,90),role:roles[0],area:'DHO',manager:'',active:true,...await password(b.password)};s.users.push(u);starter(s,u)}
  if(!u?.active||typeof b.password!=='string'||b.password.length<12||b.password.length>150||!await verifyPassword(b.password,u)){s.fails[key]=f&&f.since>Date.now()-900000?{...f,n:f.n+1}:{n:1,since:Date.now()};audit(s,null,'Tentativa de acesso recusada');return false}
  delete s.fails[key];logSession(s,u,tokenHash,identity);return true})
  requireOk(result,'E-mail ou senha inválidos.',401);return response({ok:true},200,{'set-cookie':'learning='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800'+(url.protocol==='https:'?'; Secure':'')})}
  const u=actor(state,digest,identity)
- if(req.method==='GET'&&path==='/api/socialFeed')return response(socialFeed(state,u,url.searchParams.get('after'),url.searchParams.get('post')))
+ /* V41-A account deletion */
+ if(path==='/api/admin/delete-account'){assertAdmin(u);requireOk(typeof env.DOMAIN?.deleteAccountV41A==='function','Exclusão indisponível.',503);return env.DOMAIN.deleteAccountV41A(req,identity)}
+ if(req.method==='GET'&&path==='/api/socialFeed')return response(socialFeed(state,u,url.searchParams.get('after'),url.searchParams.get('post'),url.searchParams.get('moderation')==='1'))
  if(req.method==='POST'&&path==='/api/socialUpload'){
    if(url.searchParams.has('action'))return socialVideoUpload(req,{bucket:env.BUCKET,userId:u.id,readState:async()=>{const current=await (await env.BUCKET.get(stateKey)).json();actor(current,digest,identity);return current},mutate:fn=>change(env,s=>fn(s,actor(s,digest,identity)))})
    return socialUpload(req,env,state,u,digest,identity,url)
  }
  if(['GET','HEAD'].includes(req.method)&&/^\/social\/(avatar|post)\/[^/]+$/.test(path))return socialFile(req,env,state,path,u)
- if(req.method==='POST'&&['/api/avatar','/api/socialPost','/api/socialComment','/api/socialReaction'].includes(path)){
-   const body=await req.json()
+ if(req.method==='POST'&&['/api/avatar','/api/socialPost','/api/socialComment','/api/socialReaction','/api/socialDelete','/api/socialCommentDelete'].includes(path)){
+   const body=await readObjectV39(req)
    requireOk(body&&typeof body==='object'&&!Array.isArray(body),'Dados inválidos.')
    await change(env,s=>socialUpdate(s,actor(s,digest,identity),path.slice(5),body))
    return response({ok:true})
  }
  if(req.method==='GET'&&path==='/api/notifications')return response(listNotifications(state,u.id))
  if(req.method==='POST'&&path==='/api/notifications'){
-   const body=await req.json()
+   const body=await readObjectV39(req)
    await change(env,s=>{
      const person=actor(s,digest,identity)
      const items=s.notifications?.[person.id]||[]
@@ -693,6 +709,7 @@ async function handle(req,env){
  if(req.body)for await(const chunk of req.body){size+=chunk.byteLength;requireOk(size<=limit,'Arquivo acima do limite permitido.',413);chunks.push(chunk)}
  requireOk(size>0,'O arquivo está vazio.')
  const blob=Buffer.concat(chunks,size)
+ requireOk(validUploadV41(name,blob),'Formato de arquivo incompatível ou não permitido.',415)
  const storageKey='files/'+key+'/'+name
  const saved=await env.BUCKET.put(storageKey,blob,{onlyIf:{etagDoesNotMatch:'*'}});requireOk(saved,'Arquivo já enviado.',409)
  await change(env,s=>{assertLearning(actor(s,digest,identity));requireOk(!published(s),'Material já publicado.');let up=s.uploads.find(x=>x.id===key);if(!up){up={id:key,owner:u.id,paths:[]};s.uploads.push(up)}requireOk(up.owner===u.id,'Acesso negado.',403);up.paths.push(name)});return response({id:key})}
@@ -719,11 +736,11 @@ async function handle(req,env){
  }
  if(['Apresentação','Documento'].includes(c.type))headers['content-disposition']='attachment'
  return fileResponse(req,obj.body,headers,mime)}
- if(req.method==='POST'&&path.startsWith('/api/')){const op=path.slice(5),b=await req.json();delete b.secret;if(op==='user'&&b.password){assertAdmin(u);b.secret=await password(b.password)}else if(op==='user'&&!b.id){assertAdmin(u);b.secret=await password(crypto.randomUUID()+crypto.randomUUID())}delete b.password
+ if(req.method==='POST'&&path.startsWith('/api/')){const op=path.slice(5),b=await readObjectV39(req);delete b.secret;if(op==='user'&&b.password){assertAdmin(u);b.secret=await password(b.password)}else if(op==='user'&&!b.id){assertAdmin(u);b.secret=await password(crypto.randomUUID()+crypto.randomUUID())}delete b.password
  await change(env,async s=>{const user=actor(s,digest,identity);const prepared=await prepareVideoPolicy(env.BUCKET,s,user,op,b);return update(s,user,op,prepared)});return response({ok:true})}
  requireOk(false,'Página inexistente.',404)
 }
 export default {async fetch(req,env){try{return await handle(req,env)}catch(e){if(e instanceof SyntaxError||e instanceof URIError)return response({error:'Solicitação inválida.'},400);return response({error:e.status?e.message:'Falha ao processar a solicitação.'},e.status||500)}}}
 
 
-if(emailSettings()) import('./storage.mjs').then(({BUCKET})=>startEmailDelivery(BUCKET)).catch(()=>console.warn('Não foi possível iniciar a fila de e-mails.'))
+// V31: legacy Resend-only worker superseded by the provider-aware server scheduler.

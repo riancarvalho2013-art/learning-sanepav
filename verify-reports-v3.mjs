@@ -81,7 +81,12 @@ assert.ok(catalog.data.definitions.length>=15)
 assert.ok(catalog.data.notTracked.some(x=>x.code==='people.turnover'))
 assert.ok(Object.keys(REPORT_DEFINITIONS).every(code=>catalog.data.definitions.some(d=>d.code===code)));assert.ok(catalog.data.definitions.some(d=>d.code==='kirkpatrick.nps'))
 assert.equal((await call('hr','health')).status,200)
-const saved=await call('hr','views',{name:'Minha visão de LMS',filters:{company:companyA,from:'2026-11-01'}})
+const dashboardV40={mode:'current',granularity:'month',compare:false,preset:'custom',widgets:[{code:'people.active',display:'card'},{code:'learning.completion_rate',display:'bar'}]};
+ const savedV40=await call('hr','views',{name:'Painel V40',filters:{company:companyA},dashboard:dashboardV40});assert.equal(savedV40.status,200);assert.deepEqual((await call('hr','views')).data.items.find(v=>v.id===savedV40.data.id).dashboard,dashboardV40);assert.equal((await call('leader','views')).data.items.some(v=>v.id===savedV40.data.id),false);
+ assert.equal((await call('hr','views',{name:'Inválido V40',filters:{company:companyA},dashboard:{...dashboardV40,widgets:[{code:'history.completions',display:'line'}]}})).status,400);
+ assert.equal((await call('hr','views',{name:'Fora do escopo V40',filters:{company:companyB},dashboard:dashboardV40})).status,403);
+ assert.equal((await call('hr','views/delete',{id:savedV40.data.id,revision:savedV40.data.revision})).status,200);
+ const saved=await call('hr','views',{name:'Minha visão de LMS',filters:{company:companyA,from:'2026-11-01'}})
 assert.equal(saved.status,200,JSON.stringify(saved.data))
 const savedId=saved.data.id
 assert.equal((await call('hr','views')).data.items[0].name,'Minha visão de LMS')

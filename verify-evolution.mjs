@@ -20,6 +20,7 @@ const BUCKET={
  async get(key){const e=store.get(key);if(!e)return null;const body=Buffer.isBuffer(e.value)?e.value:Buffer.from(e.value);return {etag:e.etag,body,json:async()=>key==='system/state-v1'?DOMAIN.decorateState(JSON.parse(body.toString())):JSON.parse(body.toString()),text:async()=>body.toString()}}
  ,async put(key,value,options){const old=store.get(key);if(options?.onlyIf?.etagMatches&&old?.etag!==options.onlyIf.etagMatches)return null;if(options?.onlyIf?.etagDoesNotMatch==='*'&&old)return null;const etag=randomUUID();store.set(key,{value,etag});return {etag}}
 }
+BUCKET.commitCertificatePairV391=async(cert,guard)=>{const state=await BUCKET.get('system/state-v1');assert.equal(state.etag,guard.requireStateEtag);const ik='evolution/v1/issued/'+cert.enrollmentId,vk='evolution/v1/verification/'+cert.code;if(!await BUCKET.get(ik))await BUCKET.put(ik,JSON.stringify(cert),{onlyIf:{etagDoesNotMatch:'*'}});if(!await BUCKET.get(vk))await BUCKET.put(vk,JSON.stringify({courseTitle:cert.courseTitle,issuedAt:cert.issuedAt,brandTitle:cert.brandTitle}),{onlyIf:{etagDoesNotMatch:'*'}});return cert};
 const call=async(path,{user=adminId,method='GET',body,origin='https://learning.test',bytes,headers={}}={})=>{
  const state=JSON.parse((await BUCKET.get('system/state-v1')).body.toString())
  state.sessions[0].person=user

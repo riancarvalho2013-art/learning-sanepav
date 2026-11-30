@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 process.env.LEARNING_DB=':memory:'
-const {BUCKET}=await import('./storage.mjs')
+const {BUCKET,DOMAIN}=await import('./storage.mjs')
 const {default:worker}=await import('./platform.mjs')
-async function fetch(url,options={}){const req=new Request(url,options);req.headers.set('oai-authenticated-user-id','test');return worker.fetch(req,{BUCKET})}
+async function fetch(url,options={}){const req=new Request(url,options);req.headers.set('oai-authenticated-user-id','test');return worker.fetch(req,{BUCKET,DOMAIN})}
 const origin='http://127.0.0.1:4187',password=crypto.randomUUID()
 async function call(path,cookie='',body){const res=await fetch(origin+'/api/'+path,{method:body?'POST':'GET',headers:{origin,cookie,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]}}
 async function good(path,cookie,body){const r=await call(path,cookie,body);assert.equal(r.status,200,JSON.stringify(r.data));return r}
@@ -12,6 +12,8 @@ const create=(name,role,manager='')=>good('user',a,{name,email:name+'@example.te
 await create('lider','Líder');const leader=(await good('data',a)).data.people.find(p=>p.name==='lider')
 await create('pessoa','Colaborador',leader.id);await create('externo','Colaborador')
 let all=(await good('data',a)).data;const employee=all.people.find(p=>p.name==='pessoa'),other=all.people.find(p=>p.name==='externo')
+const companyV391=(await good('v2/company',a,{name:'Empresa QA V391'})).data.id;
+for(const p of all.people)await good('v2/assignment',a,{person_id:p.id,company_id:companyV391,revision:0});
 const l=(await good('login','',{email:leader.email,password})).cookie,e=(await good('login','',{email:employee.email,password})).cookie
 assert.equal((await good('data',l)).data.people.length,2);assert.equal((await good('data',e)).data.people.length,1)
 assert.equal((await call('assign',l,{person:other.id,course:all.courses[0].id})).status,403)
@@ -42,17 +44,23 @@ await good('course',a,{title:'Teste',type:'Questionário',body:'Escolha A',optio
 all=(await good('data',a)).data;const quiz=all.courses.at(-1);assert.equal(quiz.answer,undefined);await good('courseState',a,{id:quiz.id,revision:quiz.revision,status:'published'});await good('assign',a,{person:employee.id,course:quiz.id})
 const qe=(await good('data',e)).data.enroll.at(-1);await good('progress',e,{id:qe.id,answer:0,progress:100});assert.equal((await good('data',e)).data.enroll.at(-1).score,100)
 const key=crypto.randomUUID();assert.equal((await fetch(origin+'/api/upload?id='+key+'&path=index.html',{method:'POST',headers:{origin,cookie:a},body:'<!doctype html><title>SCO</title>'})).status,200)
+// V41 binary upload regression: declared extension is not sufficient.
+for(const [file,content,status] of [['cover.png','not a PNG',415],['lecture.pdf','not a PDF',415],['file.exe','MZ',415],['valid.pdf','%PDF-1.7\n',200]]){
+ const uploadV41=await fetch(origin+'/api/upload?id='+crypto.randomUUID()+'&path='+file,{method:'POST',headers:{origin,cookie:a},body:content});assert.equal(uploadV41.status,status,file);
+}
+
 await good('course',a,{title:'SCO',type:'SCORM',minutes:1,upload:key,entry:'index.html'});const sco=(await good('data',a)).data.courses.at(-1)
 await good('courseState',a,{id:sco.id,revision:sco.revision,status:'published'});await good('assign',a,{person:employee.id,course:sco.id});const se=(await good('data',e)).data.enroll.at(-1);const launch=await fetch(origin+'/content/'+sco.id+'/index.html?key=123',{headers:{cookie:e}});assert.match(await launch.text(),/LMSInitialize/)
 await good('progress',e,{id:se.id,progress:1,cmi:{'cmi.core.lesson_status':'passed','cmi.core.score.raw':'84','cmi.suspend_data':'continuar'}})
 assert.equal((await good('data',e)).data.enroll.at(-1).progress,100);assert.equal((await good('data',e)).data.enroll.at(-1).score,84)
 // Test the aggregate threshold using isolated test records.
 let snapshot=await BUCKET.get('system/state-v1'),state=await snapshot.json()
-const recipients=Array.from({length:7},(_,i)=>'aggregate-test-'+i)
+const recipients=Array.from({length:7},()=>crypto.randomUUID())
 state.users.push(...recipients.map(id=>({id,name:id,active:true,role:'Colaborador',manager:leader.id})))
 state.pulses.push({id:'aggregate-survey',title:'Aggregate fixture',date:'2099-01-01',people:recipients,author:leader.id})
 state.records.push(...recipients.slice(0,6).map(person=>({id:crypto.randomUUID(),person,author:person,kind:'Pulse',pulse:'aggregate-survey',rating:4})))
 await BUCKET.put('system/state-v1',JSON.stringify(state),{onlyIf:{etagMatches:snapshot.etag}})
+for(const id of recipients)await good('v2/assignment',a,{person_id:id,company_id:companyV391,revision:0});
 assert.equal((await good('data',l)).data.pulses.find(p=>p.id==='aggregate-survey').averageRating,undefined)
 snapshot=await BUCKET.get('system/state-v1');state=await snapshot.json()
 state.records.push({id:crypto.randomUUID(),person:recipients[6],author:recipients[6],kind:'Pulse',pulse:'aggregate-survey',rating:4})

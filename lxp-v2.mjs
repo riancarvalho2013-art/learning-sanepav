@@ -1,3 +1,5 @@
+import {readObjectV39,writeGuardV39,overviewScopeV39} from './refinamento-v39.mjs'
+import {directFeedbackItem} from './notificacoes-v35.mjs'
 /**
  * Learning Sanepav / DNA do Desenvolvimento — LXP 02.
  * Independent, original implementation. No Open edX source copied.
@@ -41,8 +43,9 @@ function canViewPerson(state,domain,user,personId){
  const personCompany=company(state,personId)
  if(user.role==='RH/DHO')return Boolean(personCompany&&allowed(state,domain,user).includes(personCompany))
  if(user.role==='Líder'){
+  const tenant=company(state,user.id);if(!tenant||personCompany!==tenant||!allowed(state,domain,user).includes(tenant))return false;
   const seen=new Set();let next=own(state,personId)
-  while(next&&!seen.has(next.id)){if(next.manager===user.id)return company(state,next.id)===company(state,user.id);seen.add(next.id);next=own(state,next.manager)}
+  while(next&&!seen.has(next.id)&&company(state,next.id)===tenant){if(next.manager===user.id)return true;seen.add(next.id);next=own(state,next.manager)}
  }
  return false
 }
@@ -75,11 +78,11 @@ function audienceIds(state,domain,user,input){
 }
 async function source(bucket){const v=await bucket.get(LEGACY);err(v,'Ambiente não inicializado.',503);return await v.json()}
 async function data(bucket){const v=await bucket.get(STORE);return {etag:v?.etag||null,state:v?await v.json():initial()}}
-async function change(bucket,transform){
+async function change(bucket,transform,authorization){
  for(let attempt=0;attempt<4;attempt++){
   const {etag,state}=await data(bucket)
   const result=transform(state)
-  const stored=await bucket.put(STORE,JSON.stringify(state),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}})
+  const stored=await bucket.put(STORE,JSON.stringify(state),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'},...authorization})
   if(stored)return result
  }
  err(false,'Outro usuário atualizou o conteúdo. Recarregue a página.',409)
@@ -274,10 +277,13 @@ async function integratedProfile(s,d,u,db,bucket,p){
 
 async function endpoint(req,ctx){
  const {BUCKET,DOMAIN}=ctx, url=new URL(req.url),path=url.pathname.slice('/api/lxp/v2/'.length),method=req.method
- const state=await source(BUCKET),user=getUser(req,state)
+ const authorizedRaw=await BUCKET.get(LEGACY);err(authorizedRaw,'Ambiente não inicializado.',503);
+ const state=await authorizedRaw.json(),user=getUser(req,state);
+ // The entire authorization snapshot is checked at commit; a changed session, role or organization rejects the stale write.
+ const scopedChange=transform=>change(BUCKET,transform,writeGuardV39(authorizedRaw,state))
  if(method==='POST')err(req.headers.get('origin')===url.origin,'Origem inválida.',403)
  const current=await data(BUCKET),db=current.state
- const request=async()=>{try{return await req.json()}catch{err(false,'Dados JSON inválidos.')}}
+ const request=()=>readObjectV39(req)
  if(path==='profile'&&method==='GET'){
   const p=url.searchParams.get('person')||user.id;err(uuid(p),'Pessoa inválida.')
   const result=await integratedProfile(state,DOMAIN,user,db,BUCKET,p)
@@ -321,7 +327,7 @@ async function endpoint(req,ctx){
   const audience=audienceIds(state,DOMAIN,user,b)
   const survey={id:id(),title:text(b.title,160),description:text(b.description,600,{optional:true}),startDate:b.startDate,endDate:b.endDate,
    companyId:audience.companyId,departmentIds:audience.departmentIds,participants:audience.participants,createdBy:user.id,createdAt:now(),status:'published'}
-  const result=await change(BUCKET,s=>{checkCapacity(s,'pulses');s.pulses.push(survey);audit(s,user,'pulse.create',survey.id);return survey})
+  const result=await scopedChange(s=>{checkCapacity(s,'pulses');s.pulses.push(survey);audit(s,user,'pulse.create',survey.id);return survey})
   return reply({id:result.id,participants:result.participants.length},201)
  }
  if(path==='pulse/answer'&&method==='POST'){
@@ -331,7 +337,7 @@ async function endpoint(req,ctx){
   const rating=Number(b.rating)
   err(Number.isInteger(rating)&&rating>=1&&rating<=5,'Escolha uma nota de 1 a 5.')
   const comment=text(b.comment,1300,{optional:true})
-  await change(BUCKET,s=>{
+  await scopedChange(s=>{
    const present=s.pulses.find(x=>x.id===survey.id)
    err(present&&pulseStatus(present)==='open'&&present.participants.includes(user.id),'Pesquisa indisponível.',409)
    err(!s.pulseResponses.some(x=>x.surveyId===survey.id&&x.userId===user.id),'Você já respondeu a esta pesquisa.',409)
@@ -341,7 +347,7 @@ async function endpoint(req,ctx){
  }
  if(path==='pulse/close'&&method==='POST'){
   err(canCreate(user),'Permissão insuficiente.',403);const b=await request()
-  await change(BUCKET,s=>{const p=s.pulses.find(x=>x.id===b.id);err(p,'Pesquisa inexistente.',404);ensureCompany(state,DOMAIN,user,p.companyId);err(p.createdBy===user.id||isManage(user),'Somente o autor ou gestão de RH pode encerrar a pesquisa.',403);p.status='closed';audit(s,user,'pulse.close',p.id)})
+  await scopedChange(s=>{const p=s.pulses.find(x=>x.id===b.id);err(p,'Pesquisa inexistente.',404);ensureCompany(state,DOMAIN,user,p.companyId);err(p.createdBy===user.id||isManage(user),'Somente o autor ou gestão de RH pode encerrar a pesquisa.',403);p.status='closed';audit(s,user,'pulse.close',p.id)})
   return reply({ok:true})
  }
  if(path==='performance'&&method==='GET')return reply({items:cycleList(db,state,user,DOMAIN)})
@@ -355,7 +361,7 @@ async function endpoint(req,ctx){
    companyId:target.companyId,departmentIds:target.departmentIds,participants:target.participants,includeSelf:self,includeLeader:manager,
    selfQuestions:self?normalizeForm(b.selfQuestions):[],leaderQuestions:manager?normalizeForm(b.leaderQuestions):[],includePeer:peer,includeReports:reports,requireCalibration:bool(b.requireCalibration),peerQuestions:peer?normalizeForm(b.peerQuestions):[],reportQuestions:reports?normalizeForm(b.reportQuestions):[],
    releaseResults:false,selfPdiEnabled:bool(b.selfPdiEnabled)}
-  const result=await change(BUCKET,s=>{
+  const result=await scopedChange(s=>{
    if(b.id){const prev=s.cycles.find(x=>x.id===b.id);err(prev,'Ciclo inexistente.',404);ensureCompany(state,DOMAIN,user,prev.companyId);err(prev.companyId===payload.companyId,'A empresa do ciclo não pode ser trocada.',409);
     err(prev.status==='draft','Para preservar as avaliações, só edite ciclos em rascunho.',409);err(Number(b.revision)===prev.revision,'O ciclo mudou. Atualize a página.',409)
     Object.assign(prev,payload,{revision:prev.revision+1,updatedAt:now()});audit(s,user,'performance.update',prev.id);return prev}
@@ -365,7 +371,7 @@ async function endpoint(req,ctx){
  }
  if(path==='performance/publish'&&method==='POST'){
   err(isManage(user),'Permissão insuficiente.',403);const b=await request()
-  const result=await change(BUCKET,s=>{
+  const result=await scopedChange(s=>{
    const cycle=s.cycles.find(c=>c.id===b.id);err(cycle,'Ciclo não encontrado.',404);ensureCompany(state,DOMAIN,user,cycle.companyId)
    err(cycle.status==='draft','O ciclo já foi publicado ou encerrado.',409)
    err(Number(b.revision)===cycle.revision,'O ciclo foi alterado. Recarregue.',409)
@@ -391,16 +397,16 @@ async function endpoint(req,ctx){
  }
  if(path==='performance/close'&&method==='POST'){
   err(isManage(user),'Permissão insuficiente.',403);const b=await request()
-  const result=await change(BUCKET,s=>{const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo inexistente.',404);ensureCompany(state,DOMAIN,user,c.companyId);err(c.status==='published','O ciclo não está aberto.',409);c.status=c.requireCalibration?'calibration':'closed';c.revision++;c.collectionClosedAt=now();if(c.status==='closed')c.closedAt=now();audit(s,user,'performance.close',c.id);return {ok:true,status:c.status}})
+  const result=await scopedChange(s=>{const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo inexistente.',404);ensureCompany(state,DOMAIN,user,c.companyId);err(c.status==='published','O ciclo não está aberto.',409);c.status=c.requireCalibration?'calibration':'closed';c.revision++;c.collectionClosedAt=now();if(c.status==='closed')c.closedAt=now();audit(s,user,'performance.close',c.id);return {ok:true,status:c.status}})
   return reply(result)
  }
  if(path==='performance/release'&&method==='POST'){
   err(isManage(user),'Permissão insuficiente.',403);const b=await request()
-  await change(BUCKET,s=>{const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo não encontrado.',404);ensureCompany(state,DOMAIN,user,c.companyId);err(c.status==='closed'&&!c.releaseResults,'Encerre o ciclo antes de liberar os resultados ou verifique se já foram publicados.',409);c.releaseResults=true;c.revision++;audit(s,user,'performance.release',c.id)})
+  await scopedChange(s=>{const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo não encontrado.',404);ensureCompany(state,DOMAIN,user,c.companyId);err(c.status==='closed'&&!c.releaseResults,'Encerre o ciclo antes de liberar os resultados ou verifique se já foram publicados.',409);c.releaseResults=true;c.revision++;audit(s,user,'performance.release',c.id)})
   return reply({ok:true})
  }
  if(['performance/calibrate','performance/calibration/approve','performance/calibration/finish'].includes(path)&&method==='POST'){
-  const b=await request();const result=await change(BUCKET,s=>{
+  const b=await request();const result=await scopedChange(s=>{
    const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo inexistente.',404);assertCycleManagement(state,DOMAIN,user,c);err(c.status==='calibration','O ciclo não está em calibração.',409);err(b.revision===c.revision,'Ciclo atualizado. Recarregue.',409)
    c.calibrations??=[];const tasks=s.reviews.filter(t=>t.cycleId===c.id)
    if(path==='performance/calibrate'){
@@ -417,7 +423,7 @@ async function endpoint(req,ctx){
   });return reply(result)
  }
  if(path==='performance/pdi'&&method==='POST'){
-  const b=await request();const result=await change(BUCKET,s=>{
+  const b=await request();const result=await scopedChange(s=>{
    const c=s.cycles.find(x=>x.id===b.id);err(c,'Ciclo inexistente.',404);assertCycleManagement(state,DOMAIN,user,c);err(c.status==='closed'&&c.releaseResults,'Libere o resultado antes de criar uma ação de PDI.',409)
    err(c.participants.includes(b.personId)&&company(state,b.personId)===c.companyId&&own(state,b.personId),'Pessoa fora do escopo.',403)
    err(['70','20','10'].includes(b.mix)&&isDate(b.dueDate)&&uuid(b.requestId),'Modalidade, prazo ou identificador inválidos.')
@@ -481,7 +487,7 @@ async function endpoint(req,ctx){
   err(eligibleReviewer(state,c,user.id)&&eligibleReviewer(state,c,task.subjectId),'Empresa da avaliação não autorizada.',403)
   const form=formFor(c,task.perspective),draft=b.submit!==true
   const answers=validateAnswers(form,b.answers,{draft})
-  await change(BUCKET,s=>{
+  await scopedChange(s=>{
    const t=s.reviews.find(x=>x.id===task.id),cycle=s.cycles.find(x=>x.id===task.cycleId)
    err(t?.reviewerId===user.id&&t.status!=='submitted'&&cycle?.status==='published'&&today()>=cycle.startDate&&today()<=cycle.endDate,'Avaliação indisponível.',409)
    t.answers=answers;t.status=draft?'draft':'submitted';t.updatedAt=now();if(!draft)t.submittedAt=t.updatedAt;audit(s,user,draft?'performance.draft':'performance.submit',t.id)
@@ -516,30 +522,49 @@ async function endpoint(req,ctx){
   err(other&&other.id!==user.id&&company(state,other.id)===company(state,user.id)&&company(state,user.id),'Escolha alguém da sua empresa.',403)
   err(isDate(b.date),'Informe a data da conversa.')
   const payload={date:b.date,agenda:text(b.agenda,1500),action:text(b.action,1500,{optional:true})}
-  const result=await change(BUCKET,s=>{
-   if(b.id){const m=s.meetings.find(x=>x.id===b.id);err(m&&m.participants.includes(user.id),'Conversa não encontrada.',404);Object.assign(m,payload,{updatedAt:now()});m.privateNotes??={};m.privateNotes[user.id]=text(b.privateNote,2000,{optional:true});audit(s,user,'oneonone.update',m.id);return m}
+  const result=await scopedChange(s=>{
+   if(b.id){const m=s.meetings.find(x=>x.id===b.id);err(m&&m.participants.includes(user.id),'Conversa não encontrada.',404);err(m.participants.length===2&&m.participants.includes(other.id),'O participante de uma conversa existente não pode ser alterado.',409);if(m.date!==payload.date){m.mailScheduleChangedAt=now();m.mailScheduleChangedBy=user.id}else if(m.agenda!==payload.agenda||m.action!==payload.action){m.mailSharedChangedAt=now();m.mailSharedChangedBy=user.id}Object.assign(m,payload,{updatedAt:now()});m.privateNotes??={};m.privateNotes[user.id]=text(b.privateNote,2000,{optional:true});audit(s,user,'oneonone.update',m.id);return m}
    checkCapacity(s,'meetings');const m={id:id(),participants:[user.id,other.id],...payload,privateNotes:{[user.id]:text(b.privateNote,2000,{optional:true})},createdAt:now(),updatedAt:now(),createdBy:user.id};s.meetings.push(m);audit(s,user,'oneonone.create',m.id);return m
   });return reply({id:result.id},b.id?200:201)
  }
- if(path==='feedback'&&method==='GET')return reply({items:db.feedbackRequests.filter(x=>feedbackVisible(user,x)).map(x=>({...x,from:publicUser(state,x.fromId),to:publicUser(state,x.toId)})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))})
+ if(path==='feedback'&&method==='GET')return reply({items:db.feedbackRequests.filter(x=>feedbackVisible(user,x)&&(x.kind!=='direct'||x.companyId===company(state,x.fromId)&&x.companyId===company(state,x.toId)&&own(state,x.fromId)&&own(state,x.toId))).map(x=>({...x,from:publicUser(state,x.fromId),to:publicUser(state,x.toId)})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))})
+ if(path==='feedback/people'&&method==='GET'){
+  const tenant=company(state,user.id);return reply({items:tenant?state.users.filter(p=>p.active&&p.id!==user.id&&company(state,p.id)===tenant).map(p=>({id:p.id,name:p.name})).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')):[]})
+ }
+ if(path==='feedback/send'&&method==='POST'){
+  const b=await request();err(b&&typeof b==='object'&&!Array.isArray(b)&&uuid(b.requestId)&&uuid(b.toId),'Dados inválidos.');
+  const topic=text(b.topic,300),answer=text(b.answer,3500);
+  for(let attempt=0;attempt<4;attempt++){
+   const raw=await BUCKET.get(LEGACY);err(raw,'Ambiente não inicializado.',503);const fresh=await raw.json(),actor=getUser(req,fresh),recipient=own(fresh,b.toId),tenant=company(fresh,actor.id);
+   err(recipient&&recipient.id!==actor.id&&tenant&&tenant===company(fresh,recipient.id),'Selecione um colega da sua empresa.',403);
+   const {etag,state:s}=await data(BUCKET);const prior=s.feedbackRequests.find(x=>x.id===b.requestId);
+   if(prior){err(prior.kind==='direct'&&prior.fromId===actor.id&&prior.toId===recipient.id&&prior.companyId===tenant&&prior.topic===topic&&prior.answer===answer,'Requisição incompatível.',409);return reply({id:prior.id,idempotent:true},200)}
+   checkCapacity(s,'feedbackRequests');const item=directFeedbackItem({actor,recipient,companyId:tenant,topic,answer,requestId:b.requestId,at:now()});s.feedbackRequests.push(item);audit(s,actor,'feedback.send',item.id);
+   if(await BUCKET.put(STORE,JSON.stringify(s),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'},requireStateEtag:raw.etag,requireOrganizationRevision:fresh.organization?.revision}))return reply({id:item.id,idempotent:false},201)
+  }
+  err(false,'A estrutura ou o cadastro mudou. Atualize a página.',409)
+ }
  if(path==='feedback'&&method==='POST'){
   const b=await request();const recipient=own(state,b.toId)
   err(recipient&&recipient.id!==user.id&&company(state,user.id)&&company(state,user.id)===company(state,recipient.id),'Selecione um colega da sua empresa.',403)
-  const result=await change(BUCKET,s=>{checkCapacity(s,'feedbackRequests');const item={id:id(),fromId:user.id,toId:recipient.id,topic:text(b.topic,300),status:'requested',answer:'',createdAt:now(),updatedAt:now()};s.feedbackRequests.push(item);audit(s,user,'feedback.request',item.id);return item})
+  const result=await scopedChange(s=>{checkCapacity(s,'feedbackRequests');const item={id:id(),fromId:user.id,toId:recipient.id,topic:text(b.topic,300),status:'requested',answer:'',createdAt:now(),updatedAt:now()};s.feedbackRequests.push(item);audit(s,user,'feedback.request',item.id);return item})
   return reply({id:result.id},201)
  }
  if(path==='feedback/answer'&&method==='POST'){
-  const b=await request();await change(BUCKET,s=>{const item=s.feedbackRequests.find(x=>x.id===b.id);err(item&&item.toId===user.id,'Solicitação de feedback não atribuída a você.',403);err(item.status==='requested','Feedback já respondido.',409);item.answer=text(b.answer,3500);item.status='answered';item.updatedAt=now();audit(s,user,'feedback.answer',item.id)})
+  const b=await request();await scopedChange(s=>{const item=s.feedbackRequests.find(x=>x.id===b.id);err(item&&item.toId===user.id,'Solicitação de feedback não atribuída a você.',403);err(item.status==='requested','Feedback já respondido.',409);item.answer=text(b.answer,3500);item.status='answered';item.updatedAt=now();audit(s,user,'feedback.answer',item.id)})
   return reply({ok:true})
  }
  if(path==='overview'&&method==='GET'){
   const companyId=url.searchParams.get('company')||company(state,user.id)
   if(companyId)ensureCompany(state,DOMAIN,user,companyId)
-  const applicable=db.cycles.filter(x=>!companyId||x.companyId===companyId)
-  const responses=db.pulseResponses.filter(x=>db.pulses.some(p=>p.id===x.surveyId&&(!companyId||p.companyId===companyId)))
+  const scope=overviewScopeV39(companyId,allowed(state,DOMAIN,user));
+  const applicable=db.cycles.filter(x=>scope.has(x.companyId))
+  const applicableIds=new Set(applicable.map(c=>c.id))
+  const surveyIds=new Set(db.pulses.filter(p=>scope.has(p.companyId)).map(p=>p.id));
+  const responses=db.pulseResponses.filter(x=>surveyIds.has(x.surveyId))
   return reply({role:user.role,companyId,canManage:isManage(user),
     personal:{pendingReviews:db.reviews.filter(t=>t.reviewerId===user.id&&t.status!=='submitted').length,openPdis:projectPdiRows(state,db.pdiActions.filter(x=>x.personId===user.id&&pdiInCompany(state,x))).filter(x=>x.status!=='done').length,meetings:db.meetings.filter(x=>x.participants.includes(user.id)).length,pendingFeedback:db.feedbackRequests.filter(x=>x.toId===user.id&&x.status==='requested').length},
-    management:isManage(user)?{activeCycles:applicable.filter(c=>c.status==='published').length,totalReviews:db.reviews.filter(t=>applicable.some(c=>c.id===t.cycleId)).length,completedReviews:db.reviews.filter(t=>t.status==='submitted'&&applicable.some(c=>c.id===t.cycleId)).length,pulseSurveys:db.pulses.filter(p=>!companyId||p.companyId===companyId).length,answersCount:responses.length}:undefined})
+    management:isManage(user)?{activeCycles:applicable.filter(c=>c.status==='published').length,totalReviews:db.reviews.filter(t=>applicableIds.has(t.cycleId)).length,completedReviews:db.reviews.filter(t=>t.status==='submitted'&&applicableIds.has(t.cycleId)).length,pulseSurveys:surveyIds.size,answersCount:responses.length}:undefined})
  }
  return reply({error:'Recurso inexistente.'},404)
 }

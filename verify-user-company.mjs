@@ -51,3 +51,23 @@ assert.equal((await call('user',admin,input('unknown','missing-company'))).statu
 assert.equal(await find('unknown'),undefined)
 assert.ok((await good('v2/audit',admin)).data.items.some(item=>item.entity_id===person.id&&item.entity_type==='assignment'))
 console.log('OK: empresa no cadastro e edição, transação atômica, rollback de credenciais e sessões, revisão, hierarquia e auditoria.')
+
+// V41 session revocation regression: role changes must not upgrade a stolen session.
+const oldV41=(await good('login','',{email:person.email,password})).cookie;
+const promotedV41={...input('person',second,{role:'Líder',id:person.id})};delete promotedV41.password;delete promotedV41.organization;
+await good('user',admin,promotedV41);
+assert.equal((await call('data',oldV41)).status,401);
+assert.equal((await call('data',user)).status,401);
+const newV41=(await good('login','',{email:person.email,password})).cookie;
+assert.equal((await good('data',newV41)).data.me.role,'Líder');
+console.log('OK V41: revogação de sessões após alteração de perfil.');
+
+// V41-A account deletion integration: real platform, SQLite, organization and session routes.
+await good('user',admin,input('deletablev41a',first,{active:false}));
+const deletableV41A=await find('deletablev41a');assert.equal(deletableV41A.active,false);
+const deletionV41A={id:deletableV41A.id,email:deletableV41A.email,confirmation:'EXCLUIR',password};
+assert.equal((await call('admin/delete-account',newV41,deletionV41A)).status,403);
+assert.equal((await good('admin/delete-account',admin,deletionV41A)).data.ok,true);
+assert.equal(await find('deletablev41a'),undefined);
+assert.equal((await call('login','',{email:deletableV41A.email,password})).status,401);
+console.log('OK V41-A: exclusão de conta sem vínculos, autorização e login recusado.');

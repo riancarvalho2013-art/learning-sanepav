@@ -1,8 +1,7 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
 COPY . .
-RUN node pipeline-v39-1.mjs && node people-analytics-v40.mjs --install && node topbar-v40-1.mjs --install && node fluidez-v40-2.mjs --install && node sidebar-v40-3.mjs --install && node sidebar-v40-3-1.mjs --install && node catalogo-v40-4.mjs --install && node topbar-v40-5.mjs --install && node security-v41.mjs --install && node contas-v41-a.mjs --install
-RUN npm install --no-save --package-lock=false --ignore-scripts --omit=dev --no-audit --no-fund @aws-sdk/client-s3@3.1174.0 \
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
     && LEARNING_MEDIA_MODE=sqlite LEARNING_BACKUP_DIRECTORY= npm test \
     && LEARNING_BACKUP_DIRECTORY= node verify-enterprise-v27.mjs \
     && LEARNING_ALLOWED_HOSTS= node verify-security-v28.mjs \

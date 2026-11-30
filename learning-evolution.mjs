@@ -1,3 +1,4 @@
+import {readObjectV39} from './refinamento-v39.mjs'
 // Learning Sanepav · DNA Evolution | independent integration; no copied Open edX code.
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto'
 import {completionClassification,evidenceLabels} from './completion-v11.mjs'
@@ -115,7 +116,7 @@ export async function handleEvolution(req,{BUCKET,DOMAIN}){
     return json({company,title:value.title||'Learning '+companyRecord.name,subtitle:value.subtitle||'DNA do Desenvolvimento',color:value.color||'#176bc1',accent:value.accent||'#61c5f8',logoVersion:value.logoVersion||'',logoMime:value.logoMime||'',updatedAt:value.updatedAt||null})
   }
   if(path==='/api/evo/brand'&&method==='POST'){
-    admin(user);const body=await req.json()
+    admin(user);const body=await readObjectV39(req)
     const title=str(body.title,60),subtitle=optional(body.subtitle,90)
     invalid(color(body.color)&&color(body.accent),'Selecione cores hexadecimais válidas.')
     return json(await writeBrand(BUCKET,company,{title,subtitle,color:body.color,accent:body.accent}))
@@ -142,7 +143,7 @@ export async function handleEvolution(req,{BUCKET,DOMAIN}){
     return json({company,track,subtitle:value.subtitle||'Certificado de conclusão',signatory:value.signatory||'Desenvolvimento Humano e Organizacional',color:value.color||'#176bc1',backgroundVersion:value.backgroundVersion||'',backgroundMime:value.backgroundMime||''})
   }
   if(path==='/api/evo/certificate/template'&&method==='POST'){
-    admin(user);const body=await req.json(),track=str(body.track,100)
+    admin(user);const body=await readObjectV39(req),track=str(body.track,100)
     invalid(color(body.color),'Selecione uma cor hexadecimal válida.')
     const key='templates/'+company+'/'+trackKey(track),before=await readObject(BUCKET,key)||{}
     return json(await putObject(BUCKET,key,{...before,track,company,subtitle:str(body.subtitle,100),signatory:str(body.signatory,120),color:body.color,updatedAt:new Date().toISOString()}))
@@ -178,7 +179,7 @@ export async function handleEvolution(req,{BUCKET,DOMAIN}){
     return json({items})
   }
   if(path==='/api/evo/certificates/issue'&&method==='POST'){
-    const {enrollmentId}=await req.json()
+    const {enrollmentId}=await readObjectV39(req)
     invalid(uuid(enrollmentId),'Selecione uma conclusão válida.')
     const enroll=state.enroll.find(e=>e.id===enrollmentId)
     invalid(enroll&&enroll.progress===100,'Conclua o curso antes de emitir o certificado.',409)
@@ -191,11 +192,10 @@ export async function handleEvolution(req,{BUCKET,DOMAIN}){
       const companyName=state.organization.companies.find(c=>c.id===company)?.name||'Empresa'
       const snapshotTemplate=await readObject(BUCKET,'templates/'+company+'/'+trackKey(course.track||'Catálogo geral'))
       cert={evidenceType:completionClassification(enroll),finalAssessmentCount:enroll.completionV11?.requirements?.length??0,brandLogoVersion:brand.logoVersion||'',template:snapshotTemplate||null,enrollmentId:enroll.id,personId:person.id,personName:person.name,company,brandTitle:brand.title||'Learning '+companyName,courseId:course.id,courseTitle:course.title,track:course.track||'Catálogo geral',minutes:course.minutes,issuedAt:new Date().toISOString(),code:randomUUID()}
-      try{await putObject(BUCKET,'issued/'+enroll.id,cert,{create:true})}catch(err){if(err.status!==409)throw err;cert=await readObject(BUCKET,'issued/'+enroll.id)}
     }
-    if(!await readObject(BUCKET,'verification/'+cert.code)){
-      try{await putObject(BUCKET,'verification/'+cert.code,{courseTitle:cert.courseTitle,issuedAt:cert.issuedAt,brandTitle:cert.brandTitle},{create:true})}catch(err){if(err.status!==409)throw err}
-    }
+    invalid(cert.company===company&&cert.personId===person.id&&cert.courseId===course.id,'Certificado histórico vinculado a outra matrícula ou empresa. Contate a administração.',409)
+    invalid(typeof BUCKET.commitCertificatePairV391==='function','Armazenamento transacional indisponível.',503)
+    cert=await BUCKET.commitCertificatePairV391(cert,{requireStateEtag:original.etag,requireOrganizationRevision:state.organization?.revision})
     return json({enrollmentId:enroll.id,code:cert.code,printUrl:'/api/evo/certificates/print?id='+encodeURIComponent(enroll.id)})
   }
   if(path==='/api/evo/certificates/print'&&method==='GET'){
@@ -208,7 +208,7 @@ export async function handleEvolution(req,{BUCKET,DOMAIN}){
     return new Response(printCertificate(cert,template,url),{headers:{'content-type':'text/html;charset=utf-8','cache-control':'private,no-store','x-frame-options':'DENY','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'referrer-policy':'no-referrer'}})
   }
   if(path==='/api/evo/delete'&&method==='POST'){
-    admin(user);const {type,id,revision,confirm}=await req.json()
+    admin(user);const {type,id,revision,confirm}=await readObjectV39(req)
     invalid(['course','mission'].includes(type)&&uuid(id)&&confirm===true,'Confirme a exclusão de um item válido.')
     const originalData=await readState(BUCKET),s=originalData.state
     const currentUser=loggedUser(req,s);admin(currentUser)

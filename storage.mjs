@@ -1,3 +1,7 @@
+import {createAccountDeletionV41A} from './contas-v41-a.mjs'
+import {verifyPassword as verifyDeletionPasswordV41A} from './credentials.mjs'
+import {commitCertificatePair,aggregateMonitorV391} from './estabilidade-v39-1.mjs'
+import {auditSnapshotV391} from './auditoria-operacional-v39-1.mjs'
 import {readHistoricalIndex} from './historical-analytics-v12.mjs'
 import {migrate} from './migrations.mjs'
 import {installOrganizationHistory,recordManagerHistory,readOrganizationHistory} from './organization-history-v11.mjs'
@@ -6,7 +10,7 @@ import {DatabaseSync,backup} from 'node:sqlite'
 import {randomUUID,createHash} from 'node:crypto'
 import {mkdirSync,existsSync,chmodSync,renameSync} from 'node:fs'
 import {dirname,join} from 'node:path'
-import {mediaConfig,createS3Store,createMediaAdapter,verifyRemote} from './media-storage-v27.mjs'
+import {mediaConfig,createS3Store,createMediaAdapter,verifyRemote,unseal} from './media-storage-v27.mjs'
 import {startBackupScheduler} from './backup-scheduler-v27.mjs'
 import {scheduledBackup} from './recovery-v13.mjs'
 const databasePath=process.env.LEARNING_DB||'data/learning.sqlite'
@@ -27,7 +31,9 @@ if(existingDatabase){
 }
 db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS objects (key TEXT PRIMARY KEY, etag TEXT NOT NULL, body BLOB NOT NULL)')
 migrate(db)
+/* V41-A account deletion */
 export const DOMAIN = createDomain(db)
+DOMAIN.deleteAccountV41A=createAccountDeletionV41A(db,{verifyPassword:verifyDeletionPasswordV41A,recordManagerHistory})
 const current = db.prepare('SELECT body FROM objects WHERE key=?').get('system/state-v1')
 const initialState=current?JSON.parse(Buffer.from(current.body).toString()):null
 if(initialState)DOMAIN.syncPeople(initialState)
@@ -37,7 +43,10 @@ DOMAIN.historicalIndex=ids=>readHistoricalIndex(db,ids)
 
 // Includes direct v2 organizational edits which do not necessarily change the legacy ETag.
 function organizationRevision(){const h=createHash('sha256');for(const table of ['companies','units','departments','person_organizations','company_access'])h.update(JSON.stringify(db.prepare(`SELECT * FROM ${table} ORDER BY ${table==='company_access'?'person_id,company_id':table==='person_organizations'?'person_id':'id'}`).all()));return h.digest('hex')}
+const monitorAggregateV391=aggregateMonitorV391();
+for(const row of db.prepare("SELECT key,length(body) AS bytes FROM objects WHERE key IN (?,?)").all("system/state-v1","lxp/v2/state"))monitorAggregateV391(row.key,row.bytes);
 const legacy = {
+ async commitCertificatePairV391(cert,guards){return commitCertificatePair(db,cert,guards,organizationRevision)},
  // Delete only unpublished video parts whose server-issued ID was authorized by the upload session.
  async deleteSocialVideoParts(id){
   if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))throw new TypeError('Identificador inválido.')
@@ -84,6 +93,7 @@ const legacy = {
     recordManagerHistory(db,state)
    }
    db.exec('COMMIT')
+   if(result.changes)monitorAggregateV391(key,body.length);
    return result.changes ? {etag} : null
   } catch(error) {
    db.exec('ROLLBACK')
@@ -103,4 +113,4 @@ if(configuration.mode==='rehydrate'){
 export const BUCKET=adapter.bucket
 
 // Explicit opt-in only; the scheduler refuses the same device and never deletes backups.
-if(configuration.mode!=='rehydrate')startBackupScheduler(databasePath,scheduledBackup)
+if(configuration.mode!=='rehydrate')startBackupScheduler(databasePath,(primary,dir)=>scheduledBackup(primary,dir,{auditSnapshot:path=>auditSnapshotV391(path,{config:configuration,remote,unseal,verifyRemote:process.env.LEARNING_BACKUP_VERIFY_REMOTE==='true'})}))

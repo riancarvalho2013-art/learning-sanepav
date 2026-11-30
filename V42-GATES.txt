@@ -1,0 +1,3 @@
+V42: ferramentas, materialização determinística, sintaxe, builds Docker V41 e candidato, auditoria npm (nível alto), E2E existente e restauração isolada aprovados nesta execução.
+Não equivale a homologação V42 integral, pentest, auditoria de todo o código ou validação de todos os módulos.
+Commit de entrada: 320007b83a68ac643006eac81fc6159364f20777

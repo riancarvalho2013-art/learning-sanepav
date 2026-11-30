@@ -14,7 +14,7 @@
  }[name]||'')+'</svg>'
  const wait=label=>'<span class="scorm-v3-spin" aria-hidden="true"></span> '+escapeHTML(label)
  const route='/api/scorm/v3/'
- const state={enrollment:null,course:null,launch:null,pending:null,queue:Promise.resolve(),timer:null,keepalive:null,opened:false,completion:0,version:0,events:0,multiSco:null,changing:false}
+ const state={enrollment:null,course:null,launch:null,pending:null,queue:Promise.resolve(),timer:null,keepalive:null,opened:false,completion:0,version:0,events:0,multiSco:null,changing:false,expiredV391:false}
  const getCourse=id=>{
   const enrol=(typeof d!=='undefined'?d?.enroll||[]:[]).find(en=>en.id===id)
   const course=(typeof d!=='undefined'?d?.courses||[]:[]).find(c=>c.id===enrol?.course)
@@ -23,7 +23,7 @@
  const asApi=async path=>{
   const response=await fetch(route+path,{credentials:'same-origin',cache:'no-store'})
   const data=await response.json().catch(()=>({error:'Resposta inesperada do Learning.'}))
-  if(!response.ok)throw Error(data.error||'Não foi possível carregar o curso.')
+  if(!response.ok)throw Object.assign(Error(data.error||'Não foi possível carregar o curso.'),{status:response.status})
   return data
  }
  function updateState(text,bad=false){
@@ -60,7 +60,7 @@
   try{
    const data=await asApi('launch?enrollment='+encodeURIComponent(state.enrollment.id)+(index===null?'':'&sco='+encodeURIComponent(index)))
    if(!state.opened||stateAtLaunch!==state.version)return
-   state.launch=data;showSco(data.multiSco)
+   state.launch=data;state.expiredV391=false;showSco(data.multiSco)
    const frame=$('scormV3Frame')
    if(!frame)return
    frame.onload=()=>{
@@ -72,7 +72,7 @@
    frame.src=data.url
    state.keepalive=setInterval(async()=>{
     if(!state.opened||!state.launch)return
-    try{await asApi('keepalive?token='+encodeURIComponent(state.launch.url.split('/')[3]))}catch(error){updateState('Sessão expirada. Recarregue a aula para continuar.',true)}
+    const launch=state.launch,version=state.version;try{await asApi('keepalive?token='+encodeURIComponent(launch.url.split('/')[3]))}catch(error){if(!state.opened||version!==state.version||launch!==state.launch)return;if([403,404].includes(error.status)){state.expiredV391=true;updateState('Sessão encerrada. Recarregue a aula para retomar o último progresso confirmado.',true)}else updateState('Não foi possível verificar a conexão. Tente novamente.',true)}
    },9*60*1000)
   }catch(error){
    if(!state.opened||stateAtLaunch!==state.version)return
@@ -86,7 +86,7 @@
   const values=state.pending;state.pending=null
   if(!values||!state.opened||state.launch?.preview||!state.enrollment)return state.queue
   const launch=state.launch,enrollmentId=state.enrollment.id,version=state.version
-  if(!launch)return state.queue
+  if(!launch){if(!state.pending)state.pending=values;return state.queue}
   state.queue=state.queue.catch(()=>{}).then(async()=>{
    const payload=JSON.stringify(values)
    if(payload.length>88000)throw Error('O progresso SCORM ultrapassou o limite de armazenamento.')
@@ -94,7 +94,7 @@
    if(state.version!==version||!state.opened)return
    updateProgress(result.progress);if(result.multiSco)showSco({...state.multiSco,...result.multiSco})
    updateState('Progresso sincronizado às '+new Date().toLocaleTimeString('pt-BR')+(result.pendingAssessment?' · Avaliação final pendente':result.progress===100?' · Curso concluído':'')+'.')
-  }).catch(error=>{if(state.version===version&&state.opened){if(!state.pending)state.pending=values;updateState('Não foi possível salvar o progresso: '+error.message+'. Tente novamente antes de fechar.',true)}})
+  }).catch(error=>{if(state.version===version&&state.opened){if(!state.pending)state.pending=values;if(/Sessão SCORM inválida ou expirada|Acesso à sessão SCORM revogado/.test(error.message))state.expiredV391=true;updateState('Não foi possível salvar o progresso: '+error.message+'. Tente novamente antes de fechar.',true)}})
   return state.queue
  }
  function queueCMI(value,urgent){
@@ -173,7 +173,7 @@
   if(course.blockedBy?.length){if(typeof toast==='function')toast('Conclua as etapas anteriores para abrir este treinamento.');return true}
   if(state.opened){await closeRoom();if(state.opened)return true}
   state.opened=true;state.version++;state.multiSco=null;state.changing=false
-  state.enrollment=enrol;state.course=course;state.launch=null;state.pending=null;state.queue=Promise.resolve();state.events=0
+  state.enrollment=enrol;state.course=course;state.launch=null;state.expiredV391=false;state.pending=null;state.queue=Promise.resolve();state.events=0
   const modal=$('modal');if(!modal)return true
   modal.classList.add('lxp-immersive','scorm-v3-dialog')
   document.body.classList.add('lxp-reading')
@@ -204,13 +204,13 @@
     '<small>'+escapeHTML(d.advisory)+'</small>'
   }catch(err){if(box)box.textContent=err.message}
  }
- async function changeSco(index){
+ async function changeSco(index,recovery=false){
   if(!state.opened||state.changing)return
   dismissVideo()
   state.changing=true;showSco(state.multiSco)
   try{
    await flush()
-   if(state.pending){updateState('Salve o progresso antes de trocar de etapa.',true);return}
+   if(state.pending){if(!recovery||!state.expiredV391||!window.confirm('A sessão anterior terminou. O progresso não confirmado pode ser perdido. Retomar o último progresso salvo no servidor?')){updateState('Salve o progresso antes de trocar de etapa.',true);return}state.pending=null;index=null;}if(recovery&&state.expiredV391)index=null;
    if(!state.opened)return
    if(state.keepalive){clearInterval(state.keepalive);state.keepalive=null}
    state.version++;state.launch=null
@@ -225,7 +225,7 @@
   event.preventDefault()
   const {scormAction}=button.dataset
   if(scormAction==='close')void closeRoom()
-  if(scormAction==='reload')void changeSco(state.multiSco?.index??null)
+  if(scormAction==='reload')void changeSco(state.multiSco?.index??null,true)
   if(scormAction==='previous-sco'&&state.multiSco&&!state.multiSco.forwardOnly&&state.multiSco.index>0)void changeSco(state.multiSco.index-1)
   if(scormAction==='next-sco'&&state.multiSco?.currentComplete&&state.multiSco.index<state.multiSco.count-1)void changeSco(state.multiSco.index+1)
   if(scormAction==='diagnose')void diagnostics()

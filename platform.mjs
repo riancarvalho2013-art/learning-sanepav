@@ -1,3 +1,5 @@
+
+import {resolveCreationTenant, requireTenantManagement, requireTenantRecipient, requireSameTenantResources, canManageTenantResource, canAccessTenantResource, resourceMatchesCompany, personCompany} from './tenant-security-v43.mjs'
 /* V41 upload and session hardening */
 import {validUploadV41,securityIdentityChangedV41} from './security-v41.mjs'
 import {pruneLoginFailuresV391,sameActiveTenantV391} from './estabilidade-v39-1.mjs'
@@ -238,6 +240,7 @@ function update(s,u,op,b){
  }
  }
  else if(op==='course'){assertLearning(u);requireOk(types.includes(b.type)&&str(b.title),'Informe título e formato.');let c={id:id(),title:str(b.title,150),type:b.type,track:str(b.track,100)||'Catálogo geral',minutes:number(b.minutes,1,10000),body:str(b.body,24000)}
+ c.companyId=resolveCreationTenant(s,u,b.companyId)
  if(Object.hasOwn(courseExtensions,c.type))takeCourseMaterial(s,u,c,b)
  if(c.type==='Link'){requireOk(/^https:\/\//i.test(b.url),'Informe um endereço HTTPS.');c.url=str(b.url,2000)}
  if(c.type==='Leitura')requireOk(c.body,'Escreva o conteúdo.')
@@ -250,6 +253,7 @@ function update(s,u,op,b){
  else if(op==='courseEdit'){
    assertLearning(u)
    const course=s.courses.find(c=>c.id===b.id)
+   requireTenantManagement(s,u,course)
    requireOk(course&&str(b.title),'Selecione um curso e informe um título.')
    checkCourseRevision(course,b.revision)
    if(b.upload)takeCourseMaterial(s,u,course,b)
@@ -259,14 +263,22 @@ function update(s,u,op,b){
    saveVideoPolicy(course,b)
    stampCourse(course,u,'edited')
  }
- else if(op==='courseState'){assertLearning(u);changeCourseState(s.courses.find(c=>c.id===b.id),u,b)}
+ else if(op==='courseState'){
+   assertLearning(u)
+   const course=s.courses.find(c=>c.id===b.id)
+   requireTenantManagement(s,u,course)
+   changeCourseState(course,u,b)
+ }
  else if(op==='mission'){
    assertLearning(u)
    const missions=s.missions??=[]
-   const mission=b.id?missions.find(m=>m.id===b.id):{id:id()}
+   const mission=b.id
+     ? requireTenantManagement(s,u,missions.find(m=>m.id===b.id))
+     : {id:id(),companyId:resolveCreationTenant(s,u,b.companyId)}
    if(b.id){requireOk(mission,'Missão inexistente.',404);requireOk(Number.isSafeInteger(b.revision)&&b.revision===(mission.revision||0),'A trilha mudou. Atualize a página.',409)}
    requireOk(mission&&str(b.title)&&Array.isArray(b.courses)&&b.courses.length>0&&b.courses.length<=30,'Informe um título e selecione de 1 a 30 cursos.')
    requireOk(new Set(b.courses).size===b.courses.length&&b.courses.every(cid=>s.courses.some(c=>c.id===cid)),'Selecione cursos válidos, sem repetir etapas.')
+   requireSameTenantResources(s,mission.companyId,b.courses.map(cid=>s.courses.find(c=>c.id===cid)))
    requireOk(b.sequential===undefined||typeof b.sequential==='boolean','Informe uma ordem de estudo válida.')
    const sequential=b.sequential===true
    if(b.id&&mission.sequential===undefined)mission.legacyVisibility=true

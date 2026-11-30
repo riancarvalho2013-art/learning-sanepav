@@ -94,8 +94,45 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     go('Pulse')
                     tab.get_by_text('Pulse de sentimentos', exact=True).first.wait_for()
 
-                    fix(V42): Kirkpatrick E2E
-                    validation and diagnostics
+
+                    options, _ = request(
+                        origin,
+                        '/api/kirkpatrick/v7/options',
+                        cookie=cookie
+                    )
+                    assert options['canManage'] is True
+                    assert any(
+                        c['id'] == company['id']
+                        for c in options['companies']
+                    ), 'Empresa QA não autorizada no Kirkpatrick'
+                    assert not options['courses'], (
+                        'A base QA deveria estar sem cursos'
+                    )
+
+                    tasks, _ = request(
+                        origin,
+                        '/api/kirkpatrick/v7/transfer/tasks',
+                        cookie=cookie
+                    )
+                    assert isinstance(tasks['items'], list)
+
+                    go('Eficácia dos treinamentos')
+
+                    try:
+                        panel = tab.locator('#inside .kp7-root')
+                        panel.wait_for(state='visible')
+                        panel.locator(
+                            '#kp7-summary .kp7-empty'
+                        ).get_by_text(
+                            'Nenhum treinamento disponível neste recorte.',
+                            exact=False
+                        ).wait_for(state='visible', timeout=15000)
+                    except Exception:
+                        print('KIRKPATRICK - ERROS:', errors)
+                        print('KIRKPATRICK - INTERFACE:',
+                              tab.locator('#inside').inner_text())
+                        raise
+
 
                     assert not errors, errors
                     ctx.close()

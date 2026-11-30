@@ -10,11 +10,27 @@ import {createRouteRegistry} from './http-router-v11.mjs'
 const db=new DatabaseSync(':memory:'),id=()=>randomUUID(),A=id(),B=id(),origin='https://qa.learning.test',identity='qa'
 const people=['Administrador','Colaborador','Colaborador','Colaborador'].map((role,i)=>({id:id(),name:'QA '+i,active:true,role}))
 const [admin,learner,other,foreign]=people, tokens=new Map(people.map(p=>[p.id,id()])),assignments=new Map(people.map((p,i)=>[p.id,{company_id:i===3?B:A,department_id:'qa-dept'}]))
-const courses=['Leitura','Questionário','SCORM','Vídeo','Leitura','Leitura'].map((type,i)=>({id:id(),title:'Curso QA '+i,type,status:'published',revision:1,minutes:10,track:'QA',...(type==='Questionário'?{options:['A','B'],answer:1}:{}),...(type==='SCORM'?{upload:id(),entry:'index.html'}:{})}))
+const courses=['Leitura','Questionário','SCORM','Vídeo','Leitura','Leitura'].map((type,i)=>({id:id(),companyId:A,title:'Curso QA '+i,type,status:'published',revision:1,minutes:10,track:'QA',...(type==='Questionário'?{options:['A','B'],answer:1}:{}),...(type==='SCORM'?{upload:id(),entry:'index.html'}:{})}))
 const [reading,quiz,scorm,video,blocked,legacy]=courses
 const enroll=courses.map((c,i)=>({id:id(),course:c.id,person:learner.id,progress:i===5?100:0,...(i===4?{prerequisites:[video.id]}:{})}))
 const [er,eq,es,ev,eb,el]=enroll,foreignEnroll={id:id(),person:foreign.id,course:reading.id,progress:0}
-let state={users:people,sessions:people.map(p=>({digest:createHash('sha256').update(tokens.get(p.id)).digest('hex'),identity,person:p.id,until:Date.now()+3600000})),courses,enroll:[...enroll,foreignEnroll],records:[],pulses:[],missions:[],missionEnrollments:[],logs:[]}
+const foreignCourse={
+    id:id(),
+    companyId:B,
+    title:'Curso autorizado B',
+    type:'Leitura',
+    status:'published',
+    revision:1,
+    minutes:10,
+    track:'QA'
+  }
+const foreignAuthorized={
+  id:id(),
+  person:foreign.id,
+  course:foreignCourse.id,
+  progress:0
+}
+let state={users:people,sessions:people.map(p=>({digest:createHash('sha256').update(tokens.get(p.id)).digest('hex'),identity,person:p.id,until:Date.now()+3600000})),courses:[...courses,foreignCourse],enroll:[...enroll,foreignEnroll,foreignAuthorized],records:[],pulses:[],missions:[],missionEnrollments:[],logs:[]}
 let etag=id(), writes=0,forcedConflict=false
 const objects=new Map(),org={companies:[{id:A,name:'Empresa A',active:1},{id:B,name:'Empresa B',active:1}],assignments,grants:[]}
 objects.set('files/'+scorm.upload+'/index.html',{body:Buffer.from('<!doctype html><title>SCORM</title>'),etag:id()})
@@ -67,7 +83,11 @@ try{
  const report=await call('/api/reports/v3/summary?company='+A,admin);const metric=k=>report.metrics.find(x=>x.code==='learning.'+k).value
  same(metric('completed'),metric('completion_legacy')+metric('completion_manual')+metric('completion_quiz')+metric('completion_scorm'));same(metric('completion_assessed'),1)
  const detail=await call('/api/reports/v3/enrollments?company='+A,admin);same(detail.rows.find(x=>x.id===er.id).evidenceType,'manual');same(detail.rows.find(x=>x.id===er.id).assessmentPassed,1)
- same((await call('/api/completion/v11/mine',learner)).items.length,6);same((await call('/api/completion/v11/mine',foreign)).items.length,1)
+ same((await call('/api/completion/v11/mine',learner)).items.length,6);same((await call('/api/completion/v11/mine',foreign)).items.length,1);
+  await progress(foreign,foreignEnroll,{progress:100},403);
+  same(row(foreignEnroll).progress,0);
+  await progress(foreign,foreignAuthorized,{progress:100});
+  same(row(foreignAuthorized).progress,100)
  state.sessions=state.sessions.filter(s=>s.person!==learner.id);await progress(learner,er,{progress:100},401);await call('/api/scorm/v3/commit',learner,{...ticket,cmi:{'cmi.core.lesson_status':'passed'}},401)
  assert.throws(()=>createRouteRegistry([{prefix:'/api/',handler:()=>{}},{exact:'/api/x',handler:()=>{}}],()=>{}));checks++
  console.log(`PASSOU V11: ${calls} chamadas de handlers reais, ${checks} verificações, ${writes} escritas CAS, avaliações SQLite reais, emissão, relatórios, isolamento e sessão SCORM. BUCKET/DOMÍNIO de teste.`)

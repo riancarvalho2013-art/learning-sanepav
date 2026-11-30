@@ -14,6 +14,21 @@ await create('pessoa','Colaborador',leader.id);await create('externo','Colaborad
 let all=(await good('data',a)).data;const employee=all.people.find(p=>p.name==='pessoa'),other=all.people.find(p=>p.name==='externo')
 const companyV391=(await good('v2/company',a,{name:'Empresa QA V391'})).data.id;
 for(const p of all.people)await good('v2/assignment',a,{person_id:p.id,company_id:companyV391,revision:0});
+{
+    const snapshot=await BUCKET.get('system/state-v1');
+    const fixture=await snapshot.json();
+    const starter=fixture.courses.find(
+      c=>c.id===all.courses[0].id
+    );
+    assert.ok(starter);
+    starter.companyId=companyV391;
+    const saved=await BUCKET.put(
+      'system/state-v1',
+      JSON.stringify(fixture),
+      {onlyIf:{etagMatches:snapshot.etag}}
+    );
+    assert.ok(saved);
+  }
 const l=(await good('login','',{email:leader.email,password})).cookie,e=(await good('login','',{email:employee.email,password})).cookie
 assert.equal((await good('data',l)).data.people.length,2);assert.equal((await good('data',e)).data.people.length,1)
 assert.equal((await call('assign',l,{person:other.id,course:all.courses[0].id})).status,403)

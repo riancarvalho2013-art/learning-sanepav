@@ -10,7 +10,18 @@ const eid='cccccccc-cccc-4ccc-8ccc-cccccccccccc',other='dddddddd-dddd-4ddd-8ddd-
 const upload='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const content=new Map()
 const add=(key,value)=>content.set(key,Buffer.from(value))
-const course={id:cid,type:'SCORM',title:'DNA - Trilha segurança',track:'DNA do Desenvolvimento',minutes:20,status:'published',upload,entry:'mod/index.html'}
+const company='11111111-1111-4111-8111-111111111111'
+const organization={
+  companies:[
+    {id:company,name:'Empresa QA',active:1}
+  ],
+  assignments:new Map([
+    [person,{company_id:company}],
+    [other,{company_id:company}]
+  ]),
+  grants:[]
+}
+const course={id:cid,companyId:company,type:'SCORM',title:'DNA - Trilha segurança',track:'DNA do Desenvolvimento',minutes:20,status:'published',upload,entry:'mod/index.html'}
 const state={users:[{id:person,name:'Pessoa teste',role:'Colaborador',active:true},{id:other,name:'Outra pessoa',role:'Colaborador',active:true}],
  sessions:[{person,digest,identity,until:Date.now()+60*60*1000}],courses:[course],enroll:[{id:eid,person,course:cid,progress:0}],uploads:[]}
 add('files/'+upload+'/mod/index.html',`<!doctype html><html lang="pt-BR"><head><link rel="stylesheet" href="styles/course.css"><script src="scripts/course.js"></script><title>Conteúdo</title></head><body><img src="/images/mark.png"><p>Olá</p></body></html>`)
@@ -22,7 +33,12 @@ add('files/'+upload+'/imsmanifest.xml','<manifest><metadata><schemaversion>1.2</
 const BUCKET={get:async key=>{
  const bytes=key==='system/state-v1'?Buffer.from(JSON.stringify(state)):content.get(key)
  if(!bytes)return null
- return {body:bytes,text:async()=>bytes.toString(),json:async()=>JSON.parse(bytes.toString())}
+ return {body:bytes,text:async()=>bytes.toString(),json:async()=>{
+    const parsed=JSON.parse(bytes.toString());
+    return key==='system/state-v1'
+      ?Object.assign(parsed,{organization})
+      :parsed;
+  }}
 }}
 const run=createScormRuntime()
 const req=(p,{cookie=true,method='GET',range,identityHeader=true}={})=>new Request(origin+p,{method,headers:{...(cookie?{cookie:'learning='+cookieToken}:{}),...(range?{range}:{}),...(identityHeader?{'oai-authenticated-user-id':identity}:{})}})

@@ -30,6 +30,21 @@ try{
  const list=async(cookie=admin)=>(await good('data',cookie)).data.courses
  const legacy=(await list())[0]
  assert.equal(legacy.status,'published');assert.equal(legacy.revision,0)
+  {
+    const snapshot=await BUCKET.get('system/state-v1');
+    const fixture=await snapshot.json();
+    const starter=fixture.courses.find(
+      c=>c.id===legacy.id
+    );
+    assert.ok(starter);
+    starter.companyId=company;
+    const saved=await BUCKET.put(
+      'system/state-v1',
+      JSON.stringify(fixture),
+      {onlyIf:{etagMatches:snapshot.etag}}
+    );
+    assert.ok(saved);
+  }
  await good('course',hr,{title:'Test draft',type:'Leitura',body:'Original lesson',minutes:10})
  let course=(await list()).at(-1)
  const courseId=course.id

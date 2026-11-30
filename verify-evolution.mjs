@@ -7,7 +7,7 @@ const token='test-session-cookie',digest=createHash('sha256').update(token).dige
 const raw={
  users:[{id:adminId,name:'Gestora de aprendizagem',role:'Administrador',active:true},{id:personId,name:'Aluna Exemplo',role:'Colaborador',active:true},{id:learnerId,name:'Usuário externo',role:'Colaborador',active:true}],
  sessions:[{digest,person:adminId,identity:'learning-railway',until:Date.now()+60_000}],
- courses:[{id:courseId,title:'Boas-vindas',track:'Integração',minutes:35,revision:1},{id:otherCourseId,title:'Curso sem participantes',track:'Integração',minutes:10,revision:0}],
+ courses:[{id:courseId,companyId:A,title:'Boas-vindas',track:'Integração',minutes:35,revision:1},{id:otherCourseId,companyId:A,title:'Curso sem participantes',track:'Integração',minutes:10,revision:0}],
  enroll:[{id:enrollId,person:personId,course:courseId,progress:0}],missions:[{id:missionId,courses:[courseId],revision:2}],missionEnrollments:[],logs:[],
  organization:null
 }

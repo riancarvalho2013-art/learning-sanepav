@@ -15,7 +15,7 @@ const learner=others[0],outsider=others[7]
 const tokens=new Map(users.map(u=>[u.id,randomUUID()]))
 const assignments=new Map(users.map((u,i)=>[u.id,{company_id:i===users.length-1?b:a}]))
 for(const u of others.slice(0,7))u.manager=leader.id
-const state={users,sessions:users.map(u=>({digest:createHash('sha256').update(tokens.get(u.id)).digest('hex'),identity:'fixture',person:u.id,until:Date.now()+1000000})),organization:{companies:[{id:a,name:'Sanepav',active:1},{id:b,name:'Beta Clean',active:1}],assignments},courses:[{id:course,title:'Integração de Segurança',status:'published'},{id:otherCourse,title:'Curso Teste',status:'published'}],enroll:others.slice(0,7).map(u=>({id:randomUUID(),person:u.id,course,progress:100,completed:'2026-10-01T10:00:00.000Z'}))}
+const state={users,sessions:users.map(u=>({digest:createHash('sha256').update(tokens.get(u.id)).digest('hex'),identity:'fixture',person:u.id,until:Date.now()+1000000})),organization:{companies:[{id:a,name:'Sanepav',active:1},{id:b,name:'Beta Clean',active:1}],assignments},courses:[{id:course,companyId:a,title:'Integração de Segurança',status:'published'},{id:otherCourse,companyId:b,title:'Curso Teste',status:'published'}],enroll:others.slice(0,7).map(u=>({id:randomUUID(),person:u.id,course,progress:100,completed:'2026-10-01T10:00:00.000Z'}))}
 const BUCKET={async get(key){return key==='system/state-v1'?{async json(){return state}}:null}}
 const DOMAIN={allowedCompanies(received,user){assert.equal(received,state,'O domínio precisa receber o estado organizacional completo');return user.role==='Administrador'?[a,b]:user.role==='RH/DHO'?[a]:[assignments.get(user.id).company_id]}}
 const origin='https://learning.example'
@@ -29,7 +29,7 @@ async function call(route,user,body){calls++
 }
 try{
  assert.equal((await call('options',null)).status,401)
- assert.equal((await call('reaction',outsider,{courseId:course,clarity:5,relevance:5,applicability:5,recommendation:10,comment:''})).status,403)
+ assert.equal((await call('reaction',outsider,{courseId:course,clarity:5,relevance:5,applicability:5,recommendation:10,comment:''})).status,404)
  assert.equal((await call('reaction',learner,{courseId:course,clarity:6,relevance:5,applicability:5,recommendation:10,comment:''})).status,400)
  for(const [i,u] of others.slice(0,7).entries()){
   const result=await call('reaction',u,{courseId:course,clarity:4,relevance:5,applicability:4,recommendation:i<5?9:4,comment:''})

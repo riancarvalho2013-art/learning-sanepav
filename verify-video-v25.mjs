@@ -8,11 +8,11 @@ const id=()=>randomUUID()
 const company=id()
 const user={id:id(),name:'Pessoa QA',role:'Colaborador',active:true}
 const strictCourse={
- id:id(),title:'Vídeo sequencial QA',type:'Vídeo',track:'QA',minutes:1,
+ id:id(),companyId:company,title:'Vídeo sequencial QA',type:'Vídeo',track:'QA',minutes:1,
  status:'published',revision:1,allowVideoSkip:false,videoDurationSeconds:9
 }
 const freeCourse={
- id:id(),title:'Vídeo livre QA',type:'Vídeo',track:'QA',minutes:1,
+ id:id(),companyId:company,title:'Vídeo livre QA',type:'Vídeo',track:'QA',minutes:1,
  status:'published',revision:1,allowVideoSkip:true
 }
 const strictEnrollment={id:id(),course:strictCourse.id,person:user.id,progress:0}
@@ -20,7 +20,7 @@ const freeEnrollment={id:id(),course:freeCourse.id,person:user.id,progress:0}
 const state={
  users:[user],courses:[strictCourse,freeCourse],enroll:[strictEnrollment,freeEnrollment],
  records:[],missions:[],missionEnrollments:[],
- organization:{assignments:new Map([[user.id,{company_id:company,department_id:'qa'}]])}
+ organization:{companies:[{id:company,name:'Empresa QA',active:1}],grants:[],assignments:new Map([[user.id,{company_id:company,department_id:'qa'}]])}
 }
 const db=new DatabaseSync(':memory:')
 const ctx={assessmentDb:db}

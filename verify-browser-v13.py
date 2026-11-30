@@ -335,12 +335,11 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     ).to_be_visible(timeout=15000)
 
                     metric = pulse.locator('.lxp-metric').filter(
-                        has=pulse.get_by_text(
+                        has=tab.get_by_text(
                             'Pesquisas acessíveis',
                             exact=True
                         )
                     )
-
                     expect(
                         metric.locator('strong')
                     ).to_have_text(

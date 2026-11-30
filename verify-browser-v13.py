@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     objective.locator('progress.okr-progress[value="50"]').wait_for(state='visible')
 
                     go('Relatórios')
-                    tab.get_by_role('button', name='Indicadores unificados').click()
+                    tab.get_by_role('tab', name='Indicadores unificados', exact=True).click()
                     tab.get_by_text('Catálogo e valores', exact=True).wait_for()
                     assert tab.get_by_role('link', name='Exportar indicadores XLSX').count() == 1
 

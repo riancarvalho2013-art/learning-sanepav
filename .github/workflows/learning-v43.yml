@@ -74,7 +74,13 @@ jobs:
           set -o pipefail
           node verify-scorm-tenant-v43.mjs 2>&1 |
             tee "$RUNNER_TEMP/v43-security/scorm.log"
-
+      - name: Run certificate tenant security tests
+        if: success()
+        run: |
+          set -o pipefail
+          node --check verify-certificates-tenant-v43.mjs
+          node verify-certificates-tenant-v43.mjs 2>&1 |
+            tee "$RUNNER_TEMP/v43-security/certificates.log"
       - name: Publish security evidence
         if: always()
         uses: actions/upload-artifact@v4

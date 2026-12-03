@@ -270,5 +270,13 @@
   "/topbar-v40-1.css": {
     "file": "web-topbar-v40-1.css",
     "mime": "text/css;charset=utf-8"
+  },
+  "/experience-motion.css": {
+    "file": "web-experience-motion.css",
+    "mime": "text/css;charset=utf-8"
+  },
+  "/experience-motion.js": {
+    "file": "web-experience-motion.js",
+    "mime": "text/javascript;charset=utf-8"
   }
 }

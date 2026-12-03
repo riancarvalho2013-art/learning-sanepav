@@ -163,6 +163,23 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                 cookie
             )
 
+            course_title = 'Curso de validação Kirkpatrick'
+            request(origin, '/api/course', {
+                'title': course_title,
+                'type': 'Leitura',
+                'body': 'Conteúdo de validação do Kirkpatrick.',
+                'minutes': 5,
+                'companyId': company['id'],
+            }, cookie)
+            catalog, _ = request(origin, '/api/data', cookie=cookie)
+            draft = next(course for course in catalog['courses']
+                         if course['title'] == course_title)
+            request(origin, '/api/courseState', {
+                'id': draft['id'],
+                'status': 'published',
+                'revision': draft['revision'],
+            }, cookie)
+
             with sync_playwright() as pw:
                 launch = {'headless': True}
 
@@ -353,7 +370,7 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
 
                     print(f'PASS {width}px: Pulse')
 
-                    # Kirkpatrick — permissões e curso inicial.
+                    # Kirkpatrick - permissões e curso da empresa de teste.
 
                     options, _ = request(
                         origin,
@@ -371,12 +388,12 @@ with tempfile.TemporaryDirectory(prefix='learning-e2e-v13-') as tmp:
                     course = next(
                         (
                             c for c in options['courses']
-                            if c['title'] == 'Boas-vindas à Sanepav'
+                            if c['id'] == draft['id']
                         ),
                         None
                     )
 
-                    assert course is not None, 'Curso inicial ausente'
+                    assert course is not None, 'Curso da empresa de teste ausente'
 
                     tasks, _ = request(
                         origin,

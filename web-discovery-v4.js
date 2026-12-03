@@ -4,6 +4,7 @@
  'use strict'
  const pageSaved='Minha lista',pageMetrics='Descobertas LXP'
  let mine=null,loading=false,metricData=null
+  let catalogState=null,catalogRequest=0
  const isManager=()=>['Administrador','RH/DHO','Líder','Diretoria'].includes(d?.me?.role)
  const safe=v=>esc(v)
  const glyph=(name)=>({bookmark:'♡',saved:'♥',star:'●',open:'↗',chart:'◫'})[name]||'•'
@@ -87,23 +88,71 @@
    nav.append(button)
   }
  }
- function decorateCatalog(){
-  if(page!=='Catálogo LMS')return
-  for(const card of document.querySelectorAll('.learning-card[data-direct]')){
+ function currentCatalogState(){
+  if(catalogState?.person!==d.me.id||catalogState.role!==d.me.role||catalogState.company!==organizationCompany){
+   catalogState={person:d.me.id,role:d.me.role,company:organizationCompany,bookmarks:null,failed:false}
+  }
+  return catalogState
+ }
+ function setCatalogBookmarkButton(button,state){
+  const saved=Boolean(state.bookmarks?.has(button.dataset.course))
+  const unavailable=!state.bookmarks
+  const label=unavailable?(state.failed?'Tentar carregar itens salvos':'Carregando itens salvos'):
+   saved?'Remover dos salvos':'Salvar curso'
+  button.disabled=unavailable&&!state.failed
+  button.dataset.saved=String(saved)
+  button.classList.toggle('is-saved',saved)
+  button.textContent=glyph(saved?'saved':'bookmark')
+  button.setAttribute('aria-label',label)
+  button.title=label
+ }
+ function decorateCatalog(grid){
+  const state=currentCatalogState()
+  const published=new Set(d.courses.filter(c=>(c.status||'published')==='published').map(c=>c.id))
+  for(const card of grid.querySelectorAll('.learning-card[data-direct]')){
    if(card.querySelector('[data-d4="bookmark"]'))continue
    const id=card.dataset.direct
-   if(!d?.courses?.some(c=>c.id===id&&(c.status||'published')==='published'))continue
-   const fav=mine?.bookmarks?.some(x=>x.courseId===id)
-   const wrap=document.createElement('div');wrap.className='d4-card-bookmark';wrap.innerHTML=favorite(id,Boolean(fav),true)
+   if(!published.has(id))continue
+   const wrap=document.createElement('div');wrap.className='d4-card-bookmark'
+   wrap.innerHTML=favorite(id,false,true)
+   setCatalogBookmarkButton(wrap.firstElementChild,state)
    card.appendChild(wrap)
   }
  }
+ function updateCatalogBookmarks(data){
+  const state=currentCatalogState()
+  state.bookmarks=new Set(data.bookmarks.map(item=>item.courseId))
+  state.failed=false
+  const grid=document.querySelector('#inside .la404-catalog-grid')
+  if(page==='Catálogo LMS'&&grid)syncCatalogButtons(grid,state)
+ }
+ function syncCatalogButtons(grid,state){
+  for(const button of grid.querySelectorAll('.d4-card-bookmark button'))setCatalogBookmarkButton(button,state)
+ }
+ function loadCatalogBookmarks(grid){
+  const data=d,request=++catalogRequest,state=currentCatalogState()
+  const isCurrent=()=>d===data&&organizationCompany===state.company&&page==='Catálogo LMS'&&grid.isConnected&&request===catalogRequest
+  state.failed=false
+  decorateCatalog(grid)
+  syncCatalogButtons(grid,state)
+  void loadMine().then(result=>{
+   if(isCurrent())updateCatalogBookmarks(result)
+  }).catch(()=>{
+   if(!isCurrent())return
+   state.failed=true
+   syncCatalogButtons(grid,state)
+  })
+ }
+ document.addEventListener('learning:catalog-results',event=>{
+  if(page==='Catálogo LMS'&&event.target.matches('.la404-catalog-grid'))decorateCatalog(event.target)
+ })
  const oldBody=body
  body=function(...args){
   if(page===pageSaved){void renderMine();return}
   if(page===pageMetrics){void renderMetrics();return}
   const result=oldBody(...args)
-  if(page==='Catálogo LMS'){decorateCatalog();void loadMine().then(x=>{mine=x;if(page==='Catálogo LMS')for(const btn of document.querySelectorAll('.d4-card-bookmark button')){const fav=mine.bookmarks.some(r=>r.courseId===btn.dataset.course);btn.dataset.saved=String(fav);btn.classList.toggle('is-saved',fav);btn.textContent=fav?'♥':'♡';btn.setAttribute('aria-label',fav?'Remover dos salvos':'Salvar curso')}}).catch(()=>{})}
+  const grid=page==='Catálogo LMS'&&document.querySelector('#inside .la404-catalog-grid')
+  if(grid)loadCatalogBookmarks(grid)
   return result
  }
  const oldDraw=draw
@@ -112,10 +161,21 @@
   const button=event.target.closest('[data-d4]')
   if(button){event.preventDefault();event.stopPropagation();const id=button.dataset.course
    if(button.dataset.d4==='bookmark'){
-    if(loading)return;loading=true
+    if(loading||button.disabled)return
+    const grid=button.closest('.la404-catalog-grid')
+    if(grid&&!currentCatalogState().bookmarks){loadCatalogBookmarks(grid);return}
+    loading=true
+    const context=d,company=organizationCompany
+    const isCurrent=()=>d===context&&organizationCompany===company
+    catalogRequest++
     void api('discovery/v4/bookmarks',{courseId:id,bookmarked:button.dataset.saved!=='true'})
-     .then(()=>loadMine()).then(data=>{mine=data;if(page===pageSaved)void renderMine();else{const saved=mine.bookmarks.some(x=>x.courseId===id);for(const b of document.querySelectorAll('[data-d4="bookmark"][data-course="'+id+'"]')){b.dataset.saved=String(saved);b.classList.toggle('is-saved',saved);b.textContent=saved?'♥':'♡'}}})
-     .catch(e=>toast(e.message)).finally(()=>{loading=false})
+     .then(()=>loadMine()).then(data=>{
+      if(!isCurrent())return
+      catalogRequest++
+      updateCatalogBookmarks(data)
+      if(page===pageSaved)void renderMine()
+     })
+     .catch(e=>{if(isCurrent())toast(e.message)}).finally(()=>{loading=false})
    }
    if(button.dataset.d4==='rate'){
     void api('discovery/v4/ratings',{courseId:id,score:Number(button.dataset.score)}).then(()=>renderMine()).catch(e=>toast(e.message))

@@ -1,0 +1,71 @@
+/* Learning Academy | Experience Motion 1.0 — additive, authenticated shell only.
+   Existing branding, layouts, SVG assets and tenant configuration remain authoritative. */
+#app .shell {
+  --lx-fast: 120ms; --lx-normal: 200ms; --lx-enter: 260ms;
+  --lx-out: cubic-bezier(.22,1,.36,1); --lx-standard: cubic-bezier(.2,0,0,1);
+  --lx-focus: var(--la23-blue,#0754f3);
+  --lx-stroke: color-mix(in srgb,var(--la23-ink,#092756) 12%,transparent);
+  --lx-lift: 0 8px 22px rgba(9,39,86,.13),0 2px 6px rgba(9,39,86,.06);
+}
+/* Do not change grid dimensions, overflow, portal positioning or sticky ancestors. */
+#app .shell #inside :is(.la23-kpi,.learning-card,.la23-continue,.la23-primary) {
+  border-color:var(--lx-stroke); min-width:0;
+}
+#app .shell #inside :is(.la23-kpi-copy,.la23-section-title,.la23-meta) {min-width:0;overflow-wrap:anywhere}
+#app .shell #inside .la23-kpi-copy strong {font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+#app .shell #inside .la23-section-title h2 {line-height:1.25;text-wrap:balance}
+#app .shell #inside :is(.la23-progress small,.la23-note) {font-variant-numeric:tabular-nums;line-height:1.4}
+#app .shell #inside .la23-cover-img {display:block;object-fit:cover}
+#app .shell :is(button,a,summary,input,select,textarea):focus-visible {
+  outline:2px solid var(--lx-focus);outline-offset:3px;
+}
+#app .shell #academyTopbar .global-search input:focus-visible {outline-offset:1px}
+#app .shell aside nav button[data-act="nav"].sel {font-weight:700}
+#app .shell #inside :is(button,input,select,textarea):disabled {cursor:not-allowed}
+#app .shell #inside :is(button,a,summary) { -webkit-tap-highlight-color:transparent; }
+/* Specific existing controls: no universal transition and no transition:all. */
+@media(prefers-reduced-motion:no-preference){
+  #app .shell #inside :is(.la23-button,button[data-act]):not(:disabled),
+  #app .shell #academyTopbar :is(.la403-toggle,.menuBtn,.bell,.avatar-trigger,.la23-profile-summary) {
+    transition:background-color var(--lx-fast) ease,border-color var(--lx-fast) ease,color var(--lx-fast) ease,box-shadow var(--lx-normal) var(--lx-out),transform var(--lx-fast) var(--lx-standard);
+  }
+  #app .shell #inside :is(.la23-button,button[data-act]):not(:disabled):active,
+  #app .shell #academyTopbar :is(.la403-toggle,.menuBtn,.bell):not(:disabled):active {transform:scale(.975)}
+  #app .shell #academyTopbar .la403-chevron {transition:transform var(--lx-normal) var(--lx-out)}
+  #app .shell #inside .bar:not(.journey-meter)>span {transition:width 320ms var(--lx-out)}
+  #app .shell #inside .la23-progress progress::-webkit-progress-value {transition:width 320ms var(--lx-out)}
+  #app .shell #inside .la23-progress progress::-moz-progress-bar {transition:width 320ms var(--lx-out)}
+  /* Existing navigation class; never fade a route to zero. JS animates selected regions, not the root. */
+  #app .shell main>.inside.la40-route-enter,
+  #app .shell[data-la22-route] main>.inside.la40-route-enter {animation:none}
+}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+  #app .shell #inside :is(.learning-card,.la23-kpi) {transition:box-shadow var(--lx-normal) var(--lx-out),border-color var(--lx-normal) ease}
+  #app .shell #inside .learning-card:hover {box-shadow:var(--lx-lift);border-color:color-mix(in srgb,var(--lx-focus) 26%,transparent)}
+  #app .shell #inside .la23-kpi:hover {border-color:color-mix(in srgb,var(--lx-focus) 20%,transparent)}
+}
+/* Existing popovers: do not override their anchor or hidden state. */
+#app .shell #academyTopbar :is(.notification-list,.la23-profile-menu) {max-inline-size:calc(100vw - 24px);overscroll-behavior:contain}
+#app .shell #academyTopbar .notification-list[hidden] {display:none!important}
+#app .shell #inside img {max-inline-size:100%}
+@media(max-width:700px){
+  /* Keep page layers below the open sidebar, including the Intranet cards. */
+  #app .shell.open>main {isolation:isolate}
+}
+@media(max-width:760px){
+  #app .shell #inside .la23-section-title {gap:8px}
+  #app .shell #inside :is(.la23-section-title,.la23-meta) {flex-wrap:wrap}
+  #app .shell #inside .la23-kpi-copy strong {font-size:clamp(18px,5vw,28px)}
+}
+@media(pointer:coarse){
+  #app .shell #inside :is(.la23-button,.la404-catalog-grid .actions button,.journey-grid .actions button):not(.smallBtn) {min-block-size:44px}
+  #app .shell #academyTopbar :is(.bell,.la403-toggle,.menuBtn,.la23-profile-summary) {min-block-size:44px}
+}
+@media(prefers-reduced-motion:reduce){
+  #app .shell #inside :is(.la23-button,button[data-act],.learning-card,.la23-kpi,.bar>span),
+  #app .shell #academyTopbar :is(.la403-toggle,.menuBtn,.bell,.avatar-trigger,.la23-profile-summary,.la403-chevron),
+  #app .shell main>.inside.la40-route-enter,
+  #app .shell[data-la22-route] main>.inside.la40-route-enter {animation:none!important;transition:none!important}
+  #app .shell #inside .la23-progress progress::-webkit-progress-value {transition:none!important}
+  #app .shell #inside .la23-progress progress::-moz-progress-bar {transition:none!important}
+}

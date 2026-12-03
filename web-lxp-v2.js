@@ -38,7 +38,7 @@ const personOptions=()=>[...(organizationData?.people||d.people||[])].filter(p=>
 const safe=async(fn)=>{try{return await fn()}catch(ex){notify(ex.message||'Falha na solicitação.');throw ex}}
 let renderToken=0,subpage='',perfCycleId='',taskId='',lxpPerfDraft=null,lxpCurrentPulse=''
 function enterScreen(html){const el=root();if(el){el.innerHTML=html;el.scrollIntoView({block:'start',behavior:'instant'});window.scrollTo({top:0,behavior:'instant'})}}
-async function asyncScreen(loadHtml,fn){const token=++renderToken,route=page,anchor=root();enterScreen(loadHtml);const current=()=>token===renderToken&&page===route&&root()===anchor&&Boolean(d?.me);try{return await fn(current)}catch(ex){if(current()){anchor.querySelector('.lxp-progress')?.remove();anchor.insertAdjacentHTML('beforeend',error(ex.message))};return null}}
+async function asyncScreen(loadHtml,fn,inScope=()=>true){const token=++renderToken,route=page,anchor=root();enterScreen(loadHtml);const current=()=>token===renderToken&&page===route&&root()===anchor&&Boolean(d?.me)&&inScope();try{return await fn(current)}catch(ex){if(current()){anchor.querySelector('.lxp-progress')?.remove();anchor.insertAdjacentHTML('beforeend',error(ex.message))};return null}}
 function names(id){return (organizationData?.people||d?.people||[]).find(x=>x.id===id)?.name||'Colaborador'}
 function enhanceMenu(){
  const nav=document.querySelector('aside nav');if(!nav)return
@@ -432,13 +432,63 @@ async function showProfile16(personId){
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-profile-v16]');if(b){ev.preventDefault();void showProfile16(b.dataset.profileV16)}if(ev.target.closest('[data-pic16-close]')){$('modal').close();profileRun16++}})
 
 // ───── LXP landing and self-service administration ─────
+function journeyNextActions(profile){
+ const groups=[
+  ['Cursos pendentes',profile.courses.filter(course=>!course.completed),'Catálogo LMS'],
+  ['Trilhas pendentes',profile.missions.filter(mission=>!mission.completed),'Missões'],
+  ['Ações de PDI em aberto',profile.pdi.filter(action=>action.status!=='done')
+   .sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')),'PDI']
+ ]
+ const content=groups.map(([label,items,destination])=>{
+  const rows=items.slice(0,5).map(item=>{
+   const detail=item.dueDate?shortDate(item.dueDate):item.progress!=null?item.progress+'%':'Em aberto'
+   return '<div class="pic16-row"><div><strong>'+e(item.title)+'</strong><small>'+e(detail)+'</small></div></div>'
+  }).join('')
+  return '<div class="lxp-panel"><h3>'+e(label)+'</h3>'+
+   (rows||'<p>Nenhuma pendência neste recorte.</p>')+button('Abrir módulo','goto',destination)+'</div>'
+ }).join('')
+ return panel('Próximas ações','<div class="lxp-grid">'+content+'</div>','Até 5 itens por seção')
+}
 async function renderJourney(){
- await asyncScreen(screen('Você no centro','Minha jornada','Sua trilha de evolução é feita de experiências, pessoas e conquistas.',load()),async current=>{
-  const data=await apiLxp('me');if(!current())return
-  let next16='';try{const x=await apiLxp('profile');if(!current())return;const groups=[['Cursos pendentes',x.courses.filter(k=>!k.completed),'Catálogo LMS'],['Trilhas pendentes',x.missions.filter(k=>!k.completed),'Missões'],['Ações de PDI em aberto',x.pdi.filter(k=>k.status!=='done').sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')),'PDI']];next16=panel('Próximas ações','<div class="lxp-grid">'+groups.map(([label,items,dest])=>'<div class="lxp-panel"><h3>'+e(label)+'</h3>'+items.slice(0,5).map(k=>'<div class="pic16-row"><div><strong>'+e(k.title)+'</strong><small>'+e(k.dueDate?shortDate(k.dueDate):k.progress!=null?k.progress+'%':'Em aberto')+'</small></div></div>').join('')+(items.length?'':'<p>Nenhuma pendência neste recorte.</p>')+button('Abrir módulo','goto',dest)+'</div>').join('')+'</div>','Até 5 itens por seção')}catch(ex){if(!current())return;next16=boxInfo('Próximas ações indisponíveis','Os demais módulos permanecem acessíveis.')}
-  const links=[['Catálogo LMS','Catálogo de cursos','Explore conteúdos atribuídos a você','learning'],['Missões','Trilhas de aprendizagem','Missões que conectam etapas de desenvolvimento','growth'],['PDI','Meu PDI','Ações 70–20–10 e evidências','growth'],['1:1','Conversas 1:1','Alinhamentos e acompanhamento humano','calendar'],['Feedback','Feedback','Peça opiniões e amplie sua consciência','feedback'],['Pulse','Pulso do time','Participe de pesquisas e contribua com o clima','pulse'],['Desempenho','Avaliação de desempenho','Autoavaliações e avaliações de liderança','performance'],['Certificados','Minhas conquistas','Certificados das suas conclusões','check']]
-  enterScreen(screen('Experiência de desenvolvimento','Minha jornada','Aprender é combinar conhecimento, prática e boas conversas.','<div class="lxp-hero-personal"><div><span>SEU DNA</span><h2>Bem-vindo de volta, '+e(data.user.name.split(' ')[0])+'.</h2><p>Seu desenvolvimento acontece em cada decisão, conversa e desafio.</p></div>'+ic('growth')+'</div><div class="lxp-metrics">'+metric('Cursos atribuídos',data.counts.assignedCourses,'na sua trajetória')+metric('Cursos concluídos',data.counts.completedCourses,'conquistas alcançadas')+metric('Avaliações para responder',data.counts.pendingReviews,'neste período')+metric('PDI em aberto',data.counts.activePDIs,'ações práticas')+'</div>'+next16+'<div class="lxp-grid">'+links.map(([to,title,desc,icon])=>'<button class="lxp-module-card" data-lxp="goto" data-id="'+e(to)+'"><span>'+ic(icon)+'</span><strong>'+e(title)+'</strong><small>'+e(desc)+'</small>'+ic('arrow')+'</button>').join('')+'</div>',profileButton16(d.me.id,'Meu perfil integrado')))
- })}
+ const context=d,company=organizationCompany
+ if(!context?.me)return
+ const content='<div class="lxp-journey-content">'+load()+'</div>'
+ const header=screen('Experiência de desenvolvimento','Minha jornada','Aprender é combinar conhecimento, prática e boas conversas.',
+  content,profileButton16(context.me.id,'Meu perfil integrado'))
+ await asyncScreen(header,async current=>{
+  const host=root().querySelector('.lxp-journey-content')
+  const overview=apiLxp('me')
+  const nextActions=apiLxp('profile').then(journeyNextActions)
+   .catch(()=>boxInfo('Próximas ações indisponíveis','Os demais módulos permanecem acessíveis.'))
+  const data=await overview
+  if(!current())return
+  const links=[
+   ['Catálogo LMS','Catálogo de cursos','Explore conteúdos atribuídos a você','learning'],
+   ['Missões','Trilhas de aprendizagem','Missões que conectam etapas de desenvolvimento','growth'],
+   ['PDI','Meu PDI','Ações 70–20–10 e evidências','growth'],
+   ['1:1','Conversas 1:1','Alinhamentos e acompanhamento humano','calendar'],
+   ['Feedback','Feedback','Peça opiniões e amplie sua consciência','feedback'],
+   ['Pulse','Pulso do time','Participe de pesquisas e contribua com o clima','pulse'],
+   ['Desempenho','Avaliação de desempenho','Autoavaliações e avaliações de liderança','performance'],
+   ['Certificados','Minhas conquistas','Certificados das suas conclusões','check']
+  ]
+  const shortcuts=links.map(([destination,title,description,icon])=>
+   '<button type="button" class="lxp-module-card" data-lxp="goto" data-id="'+e(destination)+'"><span>'+ic(icon)+
+   '</span><strong>'+e(title)+'</strong><small>'+e(description)+'</small>'+ic('arrow')+'</button>').join('')
+  const hero='<div class="lxp-hero-personal"><div><span>SEU DNA</span><h2>Bem-vindo de volta, '+e(data.user.name.split(' ')[0])+
+   '.</h2><p>Seu desenvolvimento acontece em cada decisão, conversa e desafio.</p></div>'+ic('growth')+'</div>'
+  const metrics='<div class="lxp-metrics">'+
+   metric('Cursos atribuídos',data.counts.assignedCourses,'na sua trajetória')+
+   metric('Cursos concluídos',data.counts.completedCourses,'conquistas alcançadas')+
+   metric('Avaliações para responder',data.counts.pendingReviews,'neste período')+
+   metric('PDI em aberto',data.counts.activePDIs,'ações práticas')+'</div>'
+  const pending='<div class="lxp-journey-next">'+panel('Próximas ações',
+   '<div class="lxp-progress" role="status"><span class="lxp-spinner" aria-hidden="true"></span> Carregando próximas ações.</div>')+'</div>'
+  host.innerHTML=hero+metrics+pending+'<div class="lxp-grid">'+shortcuts+'</div>'
+  const next=await nextActions
+  if(current())host.querySelector('.lxp-journey-next').innerHTML=next
+ },()=>d===context&&organizationCompany===company)
+}
 async function renderAccess(){
  await asyncScreen(screen('Seu papel no Learning','Meu acesso','Transparência de permissões, vínculo empresarial e caminhos de administração.',load()),async current=>{
   const data=await apiLxp('me'),mine=data.user;if(!current())return

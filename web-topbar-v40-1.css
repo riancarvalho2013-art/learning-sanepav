@@ -47,8 +47,11 @@
 /* Never fade the whole application to zero or animate the sidebar on route changes. */
 #app .shell main > .inside {animation:none;}
 #app .shell main > .inside.la40-route-enter,
-#app .shell[data-la22-route] main > .inside.la40-route-enter {animation:la402-route-in 200ms cubic-bezier(.2,.7,.25,1);}
-@keyframes la402-route-in {from{opacity:.94;}to{opacity:1;}}
+#app .shell[data-la22-route] main > .inside.la40-route-enter {animation:la402-route-in 150ms cubic-bezier(.19,1,.22,1);}
+@keyframes la402-route-in {
+ from {opacity:.96;transform:translateY(3px);}
+ to {opacity:1;transform:none;}
+}
 #app .shell aside nav button[data-act="nav"] {transition:background-color 160ms ease,color 160ms ease,box-shadow 160ms ease;}
 #app .shell .la40-route-loading {padding:20px 16px;min-height:120px;color:#365378;display:flex;align-items:center;gap:12px;}
 #app .shell .la40-route-loading::before {content:"";width:12px;height:12px;border:2px solid #a7c6e9;border-top-color:#0754e7;border-radius:50%;flex:none;}
@@ -192,6 +195,28 @@
  #app .shell #inside .la404-catalog-grid .la23-manage .dna-admin-actions button {min-height:44px;}
 }
 @media(prefers-reduced-motion:reduce){#app .shell #inside .la404-catalog-grid .learning-card {transition:none!important;transform:none!important;}}
+
+/* Home and learning actions share feedback without moving the surrounding cards. */
+#app .shell #inside .journey-meter {overflow:hidden;}
+#app .shell #inside .journey-meter > span {width:100%;transform-origin:left center;}
+
+@media(prefers-reduced-motion:no-preference) {
+ #app .shell #inside :is(.dna-next,.next-learning,.la404-catalog-grid,.journey-grid)
+  :is(button[data-act="learn"],button[data-act="openMission"],button[data-act="selfAssign"]) {
+  transition:transform 125ms cubic-bezier(.19,1,.22,1);
+ }
+ #app .shell #inside :is(.dna-next,.next-learning,.la404-catalog-grid,.journey-grid)
+  :is(button[data-act="learn"],button[data-act="openMission"],button[data-act="selfAssign"]):active:not(:disabled) {
+  transform:scale(.98);
+  transition-duration:65ms;
+ }
+ #modal[open] .la21-mission-detail {
+  animation:la402-route-in 165ms cubic-bezier(.19,1,.22,1);
+ }
+}
+@media(pointer:coarse) {
+ #app .shell #inside :is(.dna-next,.next-learning,.journey-grid) button[data-act] {min-height:44px;}
+}
 
 /* V40.5 topbar geometry */
 #app #academyTopbar {

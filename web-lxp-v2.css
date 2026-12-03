@@ -9,6 +9,9 @@ body::-webkit-scrollbar-track,section::-webkit-scrollbar-track,nav::-webkit-scro
 ::selection{background:#b7dfff;color:#164777}
 .lxp-page{min-width:0;max-width:1520px;margin:auto;display:grid;gap:22px;animation:lxp-appear .32s ease-out both}
 @keyframes lxp-appear{from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.lxp-page:has(> .lxp-journey-content){animation:none}
+.lxp-journey-content{display:contents}
+.lxp-journey-content .lxp-progress{color:var(--lxp-text)}
 .lxp-heading{position:relative;display:flex;justify-content:space-between;align-items:end;gap:18px;padding:30px clamp(22px,3vw,40px);border:1px solid #cce7fc;background:linear-gradient(118deg,#fff 1%,#eff8ff 66%,#dff2ff);border-radius:24px;min-height:190px;isolation:isolate;overflow:hidden}
 .lxp-heading::after{content:'';position:absolute;right:-95px;top:-120px;width:350px;height:350px;border:40px solid #fff9;border-radius:50%;z-index:-1}
 .lxp-heading-body{max-width:720px}

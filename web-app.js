@@ -34,9 +34,10 @@ async function refresh({social=true}={}){
  const sequence=++refreshSequence
  const [data,organization]=await Promise.all([api('data'+(organizationCompany?'?company='+encodeURIComponent(organizationCompany):'')),api('v2/organization')])
  if(sequence!==refreshSequence)return
+ const previousProgress=readJourneyProgress(data)
  d=data;organizationData=organization;theme(d.theme)
  if(page==='Painel'&&d.me.role==='Diretoria')page='Indicadores estratégicos'
- draw();void refreshNotifications()
+ draw();animateJourneyProgress(previousProgress);void refreshNotifications()
  if(social&&isIntranet())void loadSocial()
 }
 const nav=(p,icon)=>'<button data-act="nav" data-id="'+esc(p)+'" class="'+(p===page?'sel':'')+'"><span aria-hidden="true" class="ico">'+icon+'</span>'+esc(p)+'</button>'
@@ -64,12 +65,16 @@ function reuseShellV402(route,trigger,keyboard){
  const crumb=header?.querySelector('.breadcrumb');if(crumb)crumb.textContent=brandName+' / '+route;document.title=brandName+' · '+route;
  // New content node prevents late responses holding the former node from painting in the new page.
  // Never keep the previous page as an interactive overlay or snapshot.
- const next=document.createElement('div');next.id='inside';next.className='inside la40-route-enter';
+ const next=document.createElement('div');next.id='inside';next.className='inside';
+ if(!keyboard&&['Painel','Catálogo LMS','Missões'].includes(route))next.classList.add('la40-route-enter');
  next.tabIndex=-1;next.innerHTML='<div class="la40-route-loading" role="status">Carregando conteúdo…</div>';
  delete shell.dataset.la22Route;root.replaceWith(next);
  body();
  // Preserve sidebar focus for keyboard navigation, or move it out of a removed/closed region.
- if(keyboard){if(fromNav&&selected.getClientRects().length&&!wasOpen)selected.focus({preventScroll:true});else next.focus({preventScroll:true});}
+ if(keyboard||fromNav&&wasOpen){
+  if(fromNav&&selected.getClientRects().length&&!wasOpen)selected.focus({preventScroll:true})
+  else next.focus({preventScroll:true})
+ }
  return true;
 }
 function navigateV402(id,trigger,keyboard=false){
@@ -135,7 +140,11 @@ function body(){const root=$('inside');if(foundationPages.has(page)){void render
  else h=heading('Auditoria')+'<div class="card"><p>Últimos 200 eventos do ambiente.</p>'+d.logs.map(l=>'<div class="row"><b>'+esc(l.event)+'</b><small>'+esc(l.who)+' · '+esc(new Date(l.at).toLocaleString('pt-BR'))+'</small></div>').join('')+'</div>'
  if(page==='Pulse'){h=weeklyPulseCard()+h;const surveys=d.pulses.filter(p=>!person||p.people.includes(person));h='<section class="card pulse-surveys"><div class="heading"><h2>Pesquisas da equipe</h2>'+(manager()?btn('Criar pesquisa','pulse','','primary'):'')+'</div>'+(surveys.map(p=>{const mine=d.records.some(r=>r.pulse===p.id&&r.person===d.me.id);return '<div class="row" data-direct="'+esc(p.id)+'"><div><b>'+esc(p.title)+'</b><br><small>Até '+when(p.date)+' · '+p.responseCount+' de '+p.people.length+' respostas</small></div>'+(p.people.includes(d.me.id)&&!mine?btn('Responder','answerPulse',p.id):'')+'</div>'}).join('')||empty('Nenhuma pesquisa publicada.'))+'</section><br>'+h}
  if(page==='Feedback')h+=sentFeedbackPanel()
- root.innerHTML=h;if($('directoryStatus'))$('directoryStatus').onchange=e=>{directoryStatus=e.target.value;body()};if($('filterPerson'))$('filterPerson').onchange=e=>{person=e.target.value;body()};if($('courseStatusFilter'))$('courseStatusFilter').onchange=e=>{learningStatusFilter=e.target.value;body()};if($('query'))$('query').oninput=e=>{search=e.target.value;body();$('query').focus()}}
+  root.innerHTML=h
+  if(page==='Catálogo LMS'){bindCatalogFilters(root);return}
+  if($('directoryStatus'))$('directoryStatus').onchange=e=>{directoryStatus=e.target.value;body()}
+  if($('filterPerson'))$('filterPerson').onchange=e=>{person=e.target.value;body()}
+ }
 function nineBoxPage(records){
  const latest=new Map()
  for(const record of records.filter(item=>item.kind==='Desempenho').sort((a,b)=>(a.date||a.updated).localeCompare(b.date||b.updated)||a.updated.localeCompare(b.updated)))latest.set(record.person,record)
@@ -530,10 +539,11 @@ function editCourse(id) {
     },'Salvar curso')
 }
 function nextLearning() {
-  const own=d.enroll.filter(e=>e.person===d.me.id&&e.progress<100&&!d.courses.find(c=>c.id===e.course)?.blockedBy?.length)
+  const courses=new Map(d.courses.map(course=>[course.id,course]))
+  const own=d.enroll.filter(e=>e.person===d.me.id&&e.progress<100&&!courses.get(e.course)?.blockedBy?.length)
   const started=own.filter(e=>e.progress>0).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')))
   const next=started[0]||own[0]
-  const course=d.courses.find(item=>item.id===next?.course)
+  const course=courses.get(next?.course)
   if(!course)return ''
   return '<section class="card next-learning">'+coverImage('course',course)+'<div>'+tag(started.length?'Em andamento':'Na sua lista')+
     '<h2>'+esc(course.title)+'</h2><p>'+esc(course.description||course.track)+'</p>'+bar(next.progress)+'</div>'+
@@ -544,22 +554,55 @@ function missionProgress(mission) {
   return mission.courses.map(course=>own.find(e=>e.course===course))
 }
 function missionsPage() {
- const own=d.missions.filter(m=>(d.missionEnrollments||[]).some(item=>item.mission===m.id&&item.person===d.me.id)||(m.sequential===undefined||m.legacyVisibility===true)&&missionProgress(m).every(Boolean))
- const finished=own.filter(m=>missionProgress(m).every(e=>e?.progress===100)).length
+ const courses=new Map(d.courses.map(course=>[course.id,course]))
+ const ownEnrollments=new Map()
+ for(const enrollment of d.enroll){
+  if(enrollment.person===d.me.id&&!ownEnrollments.has(enrollment.course))ownEnrollments.set(enrollment.course,enrollment)
+ }
+ const assignedMissions=new Set((d.missionEnrollments||[]).filter(item=>item.person===d.me.id).map(item=>item.mission))
+ let assignedCount=0,finished=0
  const cards=d.missions.map(mission=>{
-  const steps=missionProgress(mission),done=steps.filter(step=>step?.progress===100).length
-  const assigned=own.some(m=>m.id===mission.id)
-  const next=steps.find(step=>step&&step.progress<100&&!d.courses.find(c=>c.id===step.course)?.blockedBy?.length)
+  const steps=mission.courses.map(course=>ownEnrollments.get(course))
+  const done=steps.filter(step=>step?.progress===100).length
+  const assigned=assignedMissions.has(mission.id)||(mission.sequential===undefined||mission.legacyVisibility===true)&&steps.every(Boolean)
+  if(assigned){assignedCount++;if(done===steps.length)finished++}
+  const next=steps.find(step=>step&&step.progress<100&&!courses.get(step.course)?.blockedBy?.length)
+  const progress=steps.length?Math.round(100*done/steps.length):0
   return '<article class="card learning-card journey-card" data-direct="'+esc(mission.id)+'">'+coverImage('mission',mission)+tag(mission.sequential?'Sequencial':'Livre')+
-   '<h2>'+esc(mission.title)+'</h2><p>'+esc(mission.description||'')+'</p><p>'+mission.courses.length+' etapas · '+mission.courses.reduce((sum,id)=>sum+Number(d.courses.find(c=>c.id===id)?.minutes||0),0)+' min</p>'+
-   (assigned?'<div class="journey-progress"><b>'+Math.round(100*done/steps.length)+'%</b><span>'+done+' de '+steps.length+' etapas concluídas</span></div>'+bar(100*done/steps.length):'<p>Aguardando atribuição para você.</p>')+
+   '<h2>'+esc(mission.title)+'</h2><p>'+esc(mission.description||'')+'</p><p>'+steps.length+' etapas · '+mission.courses.reduce((sum,id)=>sum+Number(courses.get(id)?.minutes||0),0)+' min</p>'+
+   (assigned?'<div class="journey-progress"><b>'+progress+'%</b><span>'+done+' de '+steps.length+' etapas concluídas</span></div>'+
+    '<div class="bar journey-meter" aria-hidden="true"><span data-journey-progress="'+progress+'" style="transform:scaleX('+progress/100+')"></span></div>':'<p>Aguardando atribuição para você.</p>')+
    '<div class="actions">'+(assigned&&next?btn(steps.some(step=>step?.progress>0)?'Continuar':'Começar','learn',next.id,'primary'):'')+btn('Ver etapas','openMission',mission.id)+
    (learningAdmin()?btn('Editar','newMission',mission.id)+btn('Atribuir','missionAssign',mission.id)+btn('Participantes','missionTeam',mission.id):'')+'</div></article>'
  })
  return '<section class="hero"><span class="over">TRILHAS / JORNADAS DE APRENDIZAGEM</span><h1>Jornadas de Aprendizagem</h1><p>Percursos estruturados para desenvolver competências e conectar conhecimento à prática.</p>'+(learningAdmin()?btn('Criar trilha','newMission','','primary'):'')+'</section>'+
   '<p class="directory-intro">Desenvolvimento em etapas, com progresso real e o próximo conteúdo disponível para sua jornada.</p><div class="stats">'+
-  [['Minhas trilhas',own.length],['Em andamento',own.length-finished],['Concluídas',finished]].map(([label,value])=>'<div class="stat"><span>'+label+'</span><b>'+value+'</b></div>').join('')+'</div><div class="la21-split"><div class="tiles journey-grid">'+
-  (cards.join('')||empty(learningAdmin()?'Crie uma trilha para organizar os cursos existentes.':'As trilhas atribuídas a você aparecerão aqui.'))+'</div><aside class="card"><h2>Minha evolução nas trilhas</h2><p><strong>'+finished+' de '+own.length+'</strong> trilhas concluídas.</p>'+bar(own.length?Math.round(100*finished/own.length):0)+'<p class="muted">Calculado a partir das etapas concluídas nas trilhas atribuídas a você.</p><h3>Seu próximo passo</h3><p>Abra uma trilha para consultar etapas, pré-requisitos e conteúdos disponíveis.</p></aside></div>'
+  [['Minhas trilhas',assignedCount],['Em andamento',assignedCount-finished],['Concluídas',finished]].map(([label,value])=>'<div class="stat"><span>'+label+'</span><b>'+value+'</b></div>').join('')+'</div><div class="la21-split"><div class="tiles journey-grid">'+
+  (cards.join('')||empty(learningAdmin()?'Crie uma trilha para organizar os cursos existentes.':'As trilhas atribuídas a você aparecerão aqui.'))+'</div><aside class="card"><h2>Minha evolução nas trilhas</h2><p><strong>'+finished+' de '+assignedCount+'</strong> trilhas concluídas.</p>'+bar(assignedCount?Math.round(100*finished/assignedCount):0)+'<p class="muted">Calculado a partir das etapas concluídas nas trilhas atribuídas a você.</p><h3>Seu próximo passo</h3><p>Abra uma trilha para consultar etapas, pré-requisitos e conteúdos disponíveis.</p></aside></div>'
+}
+function readJourneyProgress(data){
+ if(page!=='Missões'||!window.matchMedia('(prefers-reduced-motion: no-preference)').matches)return null
+ const shell=app.querySelector('.shell'),context=shellContextsV402.get(shell)
+ if(!context||context.person!==data.me.id||context.role!==data.me.role||context.company!==organizationCompany)return null
+ const previous=new Map()
+ for(const fill of shell.querySelectorAll('.journey-card [data-journey-progress]')){
+  const card=fill.closest('.journey-card')
+  const value=fill.dataset.journeyProgress
+  const scale=typeof DOMMatrixReadOnly==='function'?
+   new DOMMatrixReadOnly(getComputedStyle(fill).transform).a:Number(value)/100
+  previous.set(card.dataset.direct,{value,scale})
+ }
+ return previous
+}
+function animateJourneyProgress(previous){
+ if(!previous?.size)return
+ for(const fill of app.querySelectorAll('.journey-card [data-journey-progress]')){
+  const old=previous.get(fill.closest('.journey-card').dataset.direct)
+  if(!old||old.value===fill.dataset.journeyProgress)continue
+  fill.animate?.([{transform:'scaleX('+old.scale+')'},{transform:fill.style.transform}],{
+   duration:210,easing:'cubic-bezier(.19,1,.22,1)'
+  })
+ }
 }
 function openMission(id) {
  const mission=d.missions.find(item=>item.id===id)
@@ -1114,21 +1157,58 @@ start().catch(err=>{app.textContent=err.message})
 let learningStatusFilter=''
 const learningStatusLabels={draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
 function learningCatalog(en){
- const rows=d.courses.filter(c=>(!person||en.some(e=>e.course===c.id))&&
-  (!learningAdmin()||!learningStatusFilter||c.status===learningStatusFilter)&&
-  (c.title+' '+c.track).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')))
  const statusFilter=learningAdmin()?'<label class="learning-status-filter">Status do curso<select id="courseStatusFilter">'+
   opt([['','Todos os status'],...Object.entries(learningStatusLabels)],learningStatusFilter)+'</select></label>':''
  return heading('Catálogo LMS',(learningAdmin()?btn('Criar curso','newCourse','','primary'):'')+
-  (manager()?btn('Atribuir curso','assign'):''))+filters(true)+statusFilter+'<div class="tiles la404-catalog-grid">'+
-  (rows.map(c=>{
-   const e=d.enroll.find(e=>e.course===c.id&&e.person===d.me.id)
+  (manager()?btn('Atribuir curso','assign'):''))+filters(true)+statusFilter+
+  '<div class="sr-only" role="status" id="catalogResultStatus"></div><div class="tiles la404-catalog-grid" aria-live="off">'+
+  learningCatalogResults(en)+'</div>'
+}
+function bindCatalogFilters(root){
+ const grid=root.querySelector('.la404-catalog-grid'),query=root.querySelector('#query')
+ const people=root.querySelector('#filterPerson'),status=root.querySelector('#courseStatusFilter')
+ let frame=0
+ function renderResults(){
+  frame=0
+  if(page!=='Catálogo LMS'||!grid.isConnected)return
+  grid.innerHTML=learningCatalogResults(visible(d.enroll))
+  const count=grid.querySelectorAll('.learning-card').length
+  root.querySelector('#catalogResultStatus').textContent=count===0?'Nenhum curso neste filtro.':
+   count===1?'1 curso encontrado.':count+' cursos encontrados.'
+  grid.dispatchEvent(new Event('learning:catalog-results',{bubbles:true}))
+ }
+ function selectFilter(){
+  if(frame)cancelAnimationFrame(frame)
+  renderResults()
+ }
+ function searchCatalog(){
+  if(search===query.value)return
+  search=query.value
+  if(!frame)frame=requestAnimationFrame(renderResults)
+ }
+ query.addEventListener('input',event=>{if(!event.isComposing)searchCatalog()})
+ query.addEventListener('compositionend',searchCatalog)
+ if(people)people.onchange=()=>{person=people.value;selectFilter()}
+ if(status)status.onchange=()=>{learningStatusFilter=status.value;selectFilter()}
+}
+function learningCatalogResults(en){
+ const query=search.toLocaleLowerCase('pt-BR'),canManage=learningAdmin()
+ const assigned=person?new Set(en.map(e=>e.course)):null
+ const ownEnrollments=new Map()
+ for(const enrollment of d.enroll){
+  if(enrollment.person===d.me.id&&!ownEnrollments.has(enrollment.course))ownEnrollments.set(enrollment.course,enrollment)
+ }
+ const rows=d.courses.filter(c=>(!assigned||assigned.has(c.id))&&
+  (!canManage||!learningStatusFilter||c.status===learningStatusFilter)&&
+  (c.title+' '+c.track).toLocaleLowerCase('pt-BR').includes(query))
+ return rows.map(c=>{
+   const e=ownEnrollments.get(c.id)
    const published=c.status==='published'
    let actions=e?bar(e.progress)+enrollmentDeadline(e)+'<small>'+e.progress+'% concluído</small><div class="actions">'+
     (c.blockedBy?.length?'<p class="step-requirement">Etapa bloqueada. Conclua: '+esc(c.blockedBy.map(cname).join(', '))+'</p>':btn(e.progress===100?'Revisar':'Acessar','learn',e.id,'primary'))+'</div>':
-    learningAdmin()&&published?'<div class="actions">'+btn('Matricular e acessar','selfAssign',c.id,'primary')+'</div>':
+    canManage&&published?'<div class="actions">'+btn('Matricular e acessar','selfAssign',c.id,'primary')+'</div>':
     published?'<small>Disponível para atribuição</small>':''
-   if(learningAdmin())actions+='<div class="actions">'+btn('Editar curso','editCourse',c.id)+
+   if(canManage)actions+='<div class="actions">'+btn('Editar curso','editCourse',c.id)+
     '<button type="button" data-act="courseState" data-id="'+esc(c.id)+'" data-status="'+(published?'archived':'published')+'">'+
     (published?'Arquivar':c.status==='archived'?'Reativar e publicar':'Publicar')+'</button>'+btn('Histórico','courseHistory',c.id,'smallBtn')+'</div>'
    return '<article class="card learning-card" data-direct="'+esc(c.id)+'">'+coverImage('course',c)+tag(c.type)+' '+
@@ -1136,7 +1216,7 @@ function learningCatalog(en){
     (c.description?'<p>'+esc(c.description)+'</p>':'')+
     (c.status==='draft'?'<p>Revise o conteúdo antes de publicar. O rascunho não está disponível para matrículas.</p>':'')+
     (c.status==='archived'?'<p>As matrículas existentes mantêm o acesso. Novas matrículas estão suspensas.</p>':'')+actions+'</article>'
-  }).join('')||empty('Nenhum curso neste filtro.'))+'</div>'
+  }).join('')||empty('Nenhum curso neste filtro.')
 }
 function courseStateForm(id,status){
  const course=d.courses.find(c=>c.id===id)
